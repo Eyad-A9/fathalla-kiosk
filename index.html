@@ -1,9 +1,12 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" data-theme="light">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>فتح الله ماركت — دليل الاتجاهات والمسار الذكي</title>
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+    />
+    <title>فتح الله ماركت — دليل الاتجاهات والمسار الذكي ثلاثي الأبعاد</title>
 
     <!-- Arabic Typography: Cairo & Tajawal -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -27,29 +30,63 @@
   </head>
   <body>
     <div class="kiosk-shell">
-      <!-- ==================== SIMPLIFIED RIGHT PANEL (38% Width) ==================== -->
-      <aside class="kiosk-side-panel" aria-label="اختيار المشتريات وخط السير">
-        <!-- Simple Clean Header -->
+      <!-- ==================== RIGHT PANEL (39% Width): DUAL MODE PICKER & ROUTE TIMELINE ==================== -->
+      <aside class="kiosk-side-panel" aria-label="اختيار المنتجات وخط السير">
+        <!-- Brand Header + Theme Toggle -->
         <header class="panel-header">
           <div class="brand-identity">
             <div class="brand-emblem">فتح الله</div>
             <div class="brand-titles">
-              <h1>دليل الاتجاهات الذكي</h1>
-              <p>اختر مشترياتك لنرسم لك أسهل مسار حتى الكاشير</p>
+              <h1>دليل الاتجاهات الذكي (F1 + F2)</h1>
+              <p id="headerSubtitleText">هايبر ماركت من دورين · مسار سريع وصورة بدون إنترنت</p>
             </div>
           </div>
+
+          <button
+            type="button"
+            id="btnToggleTheme"
+            class="btn-theme-toggle"
+            aria-label="تبديل الوضع الفاتح والليلي"
+          >
+            <span id="themeToggleIcon">🌙</span>
+            <span id="themeToggleLabel">الوضع الليلي</span>
+          </button>
         </header>
 
-        <!-- ==================== VIEW 1: SIMPLE ITEM PICKER ==================== -->
+        <!-- Dual Mode Segmented Selector: سلة التسوق vs المسار فقط (Min 48px Touch Target) -->
+        <div class="dual-mode-bar" role="tablist" aria-label="وضع الاستخدام">
+          <button
+            type="button"
+            class="mode-seg-btn is-active"
+            data-app-mode="cart"
+            role="tab"
+            aria-selected="true"
+          >
+            <span>🛒</span>
+            <span>سلة التسوق</span>
+          </button>
+          <button
+            type="button"
+            class="mode-seg-btn"
+            data-app-mode="route"
+            role="tab"
+            aria-selected="false"
+          >
+            <span>🧭</span>
+            <span>المسار فقط</span>
+          </button>
+        </div>
+
+        <!-- ==================== VIEW 1: PRODUCT / WAYPOINT PICKER ==================== -->
         <div id="selectionView" class="panel-view">
-          <!-- Fast Search Input -->
+          <!-- Fast Search Input + Optional Instant Route CTA -->
           <div class="search-bar-wrap">
             <div class="search-field">
               <span class="search-icon" aria-hidden="true">🔍</span>
               <input
                 type="search"
                 id="kioskSearchInput"
-                placeholder="اكتب اسم المنتج هنا (مثل: لبن، أرز، شاي، أريال)..."
+                placeholder="ابحث عن منتج (لبن، أرز، خلاط، طقم حلل، أريال)..."
                 autocomplete="off"
               />
               <button
@@ -62,26 +99,54 @@
                 ✕
               </button>
             </div>
+
+            <!-- Instant 1-Tap Route Bar shown in Route-Only mode while searching -->
+            <button
+              type="button"
+              id="btnInstantSearchRoute"
+              class="btn-instant-search-route"
+              hidden
+            >
+              ⚡ اعرض المسار فوراً لأول نتيجة بحث
+            </button>
           </div>
 
-          <!-- Clean Quick-Category Filter Chips -->
-          <nav
-            id="categoryChipsBar"
-            class="category-chips-grid"
-            aria-label="الأقسام"
-          ></nav>
+          <!-- Quick Floor Filter + Department Category Chips -->
+          <div class="filters-section">
+            <div class="catalog-floor-pills" role="group" aria-label="تصفية حسب الدور">
+              <button type="button" class="cat-floor-pill is-active" data-cat-floor="ALL">
+                كل الأدوار (48)
+              </button>
+              <button type="button" class="cat-floor-pill" data-cat-floor="F1">
+                الدور الأرضي F1
+              </button>
+              <button type="button" class="cat-floor-pill" data-cat-floor="F2">
+                الدور التاني F2
+              </button>
+            </div>
 
-          <!-- Clean One-Tap Product List -->
+            <nav
+              id="categoryChipsBar"
+              class="category-chips-strip"
+              aria-label="الأقسام"
+            ></nav>
+          </div>
+
+          <!-- Product List -->
           <div class="catalog-scroll-area">
             <div id="catalogItemsList" class="catalog-list"></div>
           </div>
 
-          <!-- Compact Selected Items Tray + Primary Route Button -->
+          <!-- Selected Items / Waypoints Tray + Primary Action Bar -->
           <div class="selected-tray">
             <div class="selected-tray-header">
-              <span class="tray-title">
-                مشترياتك المختارة (<strong id="selectedCountNum">0</strong>)
-              </span>
+              <div class="tray-summary-meta">
+                <span class="tray-title" id="trayTitleLabel">
+                  سلة التسوق (<strong id="selectedCountNum">0</strong>)
+                </span>
+                <span id="trayTotalPriceBadge" class="tray-total-badge">0 ج.م</span>
+              </div>
+
               <button type="button" id="btnClearAll" class="btn-text-clear" hidden>
                 مسح الكل
               </button>
@@ -89,47 +154,73 @@
 
             <div id="selectedChipsContainer" class="selected-chips-wrap"></div>
 
-            <button type="button" id="btnShowEasyRoute" class="btn-primary-route">
-              <span>🧭</span>
-              <span>اعرض أسهل مسار بالترتيب</span>
-            </button>
+            <div class="tray-cta-row">
+              <button type="button" id="btnShowEasyRoute" class="btn-primary-route">
+                <span>🧭</span>
+                <span id="primaryRouteBtnLabel">عرض أسرع مسار وفاتورة المواقع</span>
+              </button>
+              <button
+                type="button"
+                id="btnQuickSnapshotFromTray"
+                class="btn-quick-snapshot"
+                title="صورة المسار النهائي للتصوير أو التحميل"
+              >
+                📸 صورة الخريطة
+              </button>
+            </div>
           </div>
         </div>
 
-        <!-- ==================== VIEW 2: STEP-BY-STEP WALKING ROUTE ==================== -->
+        <!-- ==================== VIEW 2: STEP-BY-STEP MULTI-FLOOR WALKING ROUTE ==================== -->
         <div id="routeStepsView" class="panel-view route-view" hidden>
           <div class="route-view-header">
             <div>
-              <h2>خط سيرك بأسهل ترتيب</h2>
-              <p id="routeMetaSubtitle">امشِ على الخط الأخضر بالترتيب ثم توجه للكاشير</p>
+              <h2 id="routeViewTitle">أسرع مسار تسوق بالترتيب</h2>
+              <p id="routeMetaSubtitle">اتبع الخط المضيء بالترتيب</p>
             </div>
             <button type="button" id="btnEditSelection" class="btn-edit-list">
-              ✏️ تعديل القائمة
+              ✏️ تعديل الاختيارات
             </button>
           </div>
 
           <div id="orderedStepsTimeline" class="route-timeline-scroll"></div>
 
           <div class="route-view-footer">
-            <button type="button" id="btnFullRouteOverview" class="btn-route-overview">
-              🌐 إظهار المسار كامل على الخريطة
+            <button type="button" id="btnOpenPrintModal" class="btn-snapshot-hero">
+              <span>📸</span>
+              <span id="btnOpenModalLabel">صورة المسار النهائي (للتصوير بدون إنترنت)</span>
             </button>
+
             <div class="route-secondary-btns">
-              <button type="button" id="btnOpenPrintModal" class="btn-route-action btn-qr">
-                📲 ورقة المواقع / QR للموبايل
+              <button type="button" id="btnFullRouteOverview" class="btn-route-action btn-overview">
+                🌐 المسار كامل 3D
               </button>
               <button type="button" id="btnNewShopper" class="btn-route-action btn-reset">
-                🔄 قائمة جديدة
+                🔄 عميل جديد
               </button>
             </div>
           </div>
         </div>
       </aside>
 
-      <!-- ==================== MAIN 3D STORE MAP (62% Width) ==================== -->
+      <!-- ==================== MAIN 3D TWO-FLOOR STORE STAGE (61% Width) ==================== -->
       <main class="kiosk-map-stage" aria-label="خريطة الفرع ثلاثية الأبعاد">
-        <!-- Top Camera Presets & Corridor Legend -->
+        <!-- Top HUD: Floor Selector + Camera Presets + Dynamic Corridor Legend -->
         <div class="map-hud-top">
+          <!-- Touch-Friendly Multi-Floor View Controls (Min 48px) -->
+          <div class="floor-view-bar" role="toolbar" aria-label="اختيار الدور على الخريطة">
+            <button type="button" class="btn-floor-view is-active" data-floor-view="F1">
+              الدور الأرضي (F1)
+            </button>
+            <button type="button" class="btn-floor-view" data-floor-view="F2">
+              الدور التاني (F2)
+            </button>
+            <button type="button" class="btn-floor-view" data-floor-view="BOTH">
+              🏢 عرض الدورين
+            </button>
+          </div>
+
+          <!-- Camera Presets -->
           <div class="camera-presets-bar" role="toolbar" aria-label="زوايا الكاميرا">
             <button type="button" class="btn-cam-preset" data-cam-preset="overview">
               🌐 نظرة عامة
@@ -137,28 +228,24 @@
             <button type="button" class="btn-cam-preset" data-cam-preset="entrance">
               🚪 المدخل
             </button>
-            <button type="button" class="btn-cam-preset" data-cam-preset="checkout">
+            <button type="button" class="btn-cam-preset" data-cam-preset="escalator">
+              🪜 السلم الكهربائي
+            </button>
+            <button
+              type="button"
+              class="btn-cam-preset"
+              id="btnPresetCheckout"
+              data-cam-preset="checkout"
+            >
               💳 الكاشير
             </button>
             <button type="button" class="btn-cam-preset is-active" data-cam-preset="reset">
-              🎯 إعادة ضبط
+              🎯 ضبط
             </button>
           </div>
 
-          <div class="corridor-legend-bar" aria-hidden="true">
-            <span class="legend-item">
-              <i class="legend-swatch" style="background: #16a34a"></i>ممر A (فواكه/مخبوزات)
-            </span>
-            <span class="legend-item">
-              <i class="legend-swatch" style="background: #ea580c"></i>ممر B (معلبات/لحوم)
-            </span>
-            <span class="legend-item">
-              <i class="legend-swatch" style="background: #0284c7"></i>ممر C (ألبان)
-            </span>
-            <span class="legend-item">
-              <i class="legend-swatch" style="background: #7c3aed"></i>ممر D (منظفات)
-            </span>
-          </div>
+          <!-- Dynamic Corridor Legend -->
+          <div id="corridorLegendBar" class="corridor-legend-bar" aria-hidden="true"></div>
         </div>
 
         <!-- Touch Zoom Controls -->
@@ -167,19 +254,19 @@
           <button type="button" id="btnZoomOut" class="btn-zoom" aria-label="تصغير الخريطة">−</button>
         </div>
 
-        <!-- Optional 3D Rack Tap Info Card -->
+        <!-- 3D Rack & Shelf-Level Tap Inspector Card -->
         <div id="bayInspectorCard" class="bay-inspector-card" hidden></div>
 
-        <!-- Three.js WebGL Mount + Floating 3D Labels -->
+        <!-- Three.js WebGL Mount + Floating 3D HTML Labels -->
         <div id="threeCanvasHost" class="three-canvas-host"></div>
         <div id="threeLabelsOverlay" class="three-labels-overlay"></div>
 
-        <!-- Subtle Bottom Map Route Status Pill (Only visible when route is drawn) -->
+        <!-- Bottom Route Summary Pill on 3D Map -->
         <div id="mapRouteStatusBanner" class="map-route-pill" hidden></div>
       </main>
     </div>
 
-    <!-- ==================== PRINTABLE / QR WAYFINDING SLIP MODAL ==================== -->
+    <!-- ==================== OFFLINE BLUEPRINT IMAGE & LOCATION SLIP MODAL ==================== -->
     <div id="locationReceiptModal" class="receipt-modal" aria-hidden="true"></div>
 
     <script type="module" src="./src/main.js"></script>

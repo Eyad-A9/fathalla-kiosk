@@ -1,25 +1,52 @@
 /**
- * Fathalla Market 3D Wayfinding Kiosk — Deterministic Store Layout & Coordinate System
+ * Fathalla Market 3D Wayfinding Kiosk — 2-Floor Deterministic Store Layout & Coordinate System
  *
  * Coordinate Convention (Meters, Three.js Right-Handed Y-Up):
- *   X ∈ [-18, +18] : West (-X, Detergents/Checkout) to East (+X, Produce/Entrance)
- *   Y ∈ [0, 5]     : Floor (0) to Ceiling/Signage (4.2m)
- *   Z ∈ [-14, +14] : Rear Chiller Wall (-Z) to Front Glass Entrance/Checkouts (+Z)
+ *   X ∈ [-18, +18] : West (-X, Detergents/Checkout/Elevator) to East (+X, Produce/Entrance)
+ *   Y ∈ [0, 14]    : Floor 1 at Y=0, Floor 2 at Y=4.8 (or exploded Y=9.2 in Dual-Floor view)
+ *   Z ∈ [-14, +14] : Rear Wall (-Z) to Front Glass Entrance/Checkouts/Escalators (+Z)
  *
- * Every bay (A01..A16, B01..B16, C01..C16, D01..D16) defines:
+ * Single Source of Truth:
+ *   Every bay across Floor 1 (A01..D16) and Floor 2 (E01..H16) — 128 bays total — defines:
+ *   - Floor ('F1' | 'F2'), Aisle/Corridor ('A'..'H'), Bay Number (1..16), Side ('east' | 'west' | 'rear')
  *   - Exact 3D rack position (x, z) and facing direction ('+X', '-X', '+Z')
- *   - Fixture archetype ('produce' | 'bakery' | 'gondola' | 'butcher' | 'fridge')
+ *   - Fixture archetype ('produce' | 'bakery' | 'gondola' | 'butcher' | 'fridge' | 'electronics' | 'houseware' | 'apparel' | 'toys' | 'bulk')
  *   - Exact customer standing waypoint (walkX, walkZ) on the orthogonal walkway network
- *   - Shelf levels 1..4 mapped to exact Y heights in meters
+ *   - 4 distinct physical shelf deck heights (Level 1 = bottom .. Level 4 = top)
  */
 
 export const STORE_CONFIG = {
-  branchNameAr: 'فتح الله ماركت - فرع تجريبي',
-  branchNameEn: 'Fathalla Market — Smart Pilot Branch',
+  branchNameAr: 'فتح الله ماركت - فرع هايبر ماركت الذكي',
+  branchNameEn: 'Fathalla Market — Two-Floor Smart Hypermarket',
   dimensions: { width: 36, depth: 28, wallHeight: 3.9 },
 
+  // Multi-floor definitions & elevations
+  floors: {
+    F1: {
+      id: 'F1',
+      number: 1,
+      labelAr: 'الدور الأرضي (F1)',
+      shortAr: 'الدور الأرضي',
+      badgeAr: 'F1',
+      subtitleAr: 'البقالة · الألبان · المخبوزات · اللحوم · الفواكه',
+      baseY: 0.0,
+      explodedY: 0.0,
+      corridors: ['A', 'B', 'C', 'D'],
+    },
+    F2: {
+      id: 'F2',
+      number: 2,
+      labelAr: 'الدور التاني (F2)',
+      shortAr: 'الدور التاني',
+      badgeAr: 'F2',
+      subtitleAr: 'أجهزة منزلية · أدوات مطبخ · ملابس ومفروشات · ألعاب · عبوات عائلية',
+      baseY: 4.8,
+      explodedY: 9.2,
+      corridors: ['E', 'F', 'G', 'H'],
+    },
+  },
+
   // Optional custom Blender/CAD floor plan hook (.glb / .gltf).
-  // Set enabled: true and url: './assets/custom-store.glb' to load an external model.
   customFloorPlanGLB: {
     enabled: false,
     url: './assets/fathalla-floorplan.glb',
@@ -29,33 +56,92 @@ export const STORE_CONFIG = {
     hideProceduralFixtures: false,
   },
 
-  // Shelf Level -> Exact Y height (meters) for levels 1..4
+  // Standard 4-tier Gondola/Fridge Shelf Deck Top Surfaces (meters above floor slab)
   shelfHeights: {
-    1: 0.44,
-    2: 0.90,
-    3: 1.36,
-    4: 1.80,
+    1: 0.36,
+    2: 0.82,
+    3: 1.28,
+    4: 1.74,
   },
 
-  // Key Store Landmarks
+  // Key Store Landmarks & Vertical Connectors (Matching X/Z footprints across F1 & F2)
   landmarks: {
     entrance: {
       id: 'entrance',
+      floor: 'F1',
       labelAr: 'المدخل الرئيسي (أنت هنا)',
       labelEn: 'ENTRANCE · YOU ARE HERE',
       position: { x: 11.0, y: 0.06, z: 10.4 },
+      walkPoint: { x: 11.0, z: 9.8 },
       walkNode: 'ENT',
     },
     checkout: {
       id: 'checkout',
+      floor: 'F1',
       labelAr: 'منطقة الكاشير والمحاسبة',
       labelEn: 'CHECKOUT LANES 1–5',
       position: { x: -4.8, y: 0.06, z: 10.6 },
+      walkPoint: { x: -4.8, z: 9.4 },
       walkNode: 'CHK',
     },
   },
 
-  // Camera Presets matching Arabic Kiosk Toolbar buttons
+  // Vertical Connectors between F1 and F2 (Escalators in Front-Center Atrium, Elevator in West-Front Lobby)
+  verticalConnectors: {
+    escalatorUp: {
+      id: 'escalatorUp',
+      type: 'escalator',
+      direction: 'up',
+      labelAr: 'السلم الكهربائي (صعود للدور التاني)',
+      shortAr: 'سلم صعود ⬆',
+      actionAr: '⬆ اصعد للدور التاني عبر السلم الكهربائي',
+      // East-to-West incline inside Front-Center Atrium (X: 7.0 -> 2.3, Z: 10.05)
+      f1Point: { x: 7.0, z: 9.4 },
+      f2Point: { x: 2.3, z: 9.4 },
+      f1Visual: { x: 6.85, z: 10.1 },
+      f2Visual: { x: 2.55, z: 10.1 },
+      centerXZ: { x: 4.7, z: 10.65 },
+      equivalentWalkMeters: 12,
+    },
+    escalatorDown: {
+      id: 'escalatorDown',
+      type: 'escalator',
+      direction: 'down',
+      labelAr: 'السلم الكهربائي (نزول للدور الأرضي)',
+      shortAr: 'سلم نزول ⬇',
+      actionAr: '⬇ انزل للدور الأرضي عبر السلم الكهربائي',
+      // East-to-West descent parallel to Up escalator (X: 7.1 -> 2.3, Z: 11.25)
+      f2Point: { x: 7.1, z: 9.4 },
+      f1Point: { x: 2.3, z: 9.4 },
+      f2Visual: { x: 6.85, z: 11.25 },
+      f1Visual: { x: 2.55, z: 11.25 },
+      centerXZ: { x: 4.7, z: 10.65 },
+      equivalentWalkMeters: 12,
+    },
+    elevator: {
+      id: 'elevator',
+      type: 'elevator',
+      direction: 'both',
+      labelAr: 'المصعد الكهربائي (F1 ⇅ F2)',
+      shortAr: 'المصعد 🛗',
+      actionUpAr: '🛗 اصعد للدور التاني عبر المصعد الكهربائي',
+      actionDownAr: '🛗 انزل للدور الأرضي عبر المصعد الكهربائي',
+      // Identical X/Z shaft coordinates on both F1 and F2 (West-Front Lobby)
+      f1Point: { x: -13.0, z: 9.5 },
+      f2Point: { x: -13.0, z: 9.5 },
+      shaftXZ: { x: -13.0, z: 10.85 },
+      equivalentWalkMeters: 15,
+    },
+    // Atrium slab cutout bounds on F2 so floor deck has a realistic architectural well opening
+    atriumOpeningF2: {
+      minX: 2.45,
+      maxX: 6.95,
+      minZ: 9.55,
+      maxZ: 11.85,
+    },
+  },
+
+  // Camera Presets (adapts per active floor View: F1, F2, or BOTH)
   cameraPresets: {
     overview: {
       id: 'overview',
@@ -63,11 +149,29 @@ export const STORE_CONFIG = {
       position: { x: -0.1, y: 29.5, z: 28.0 },
       target: { x: -0.1, y: 0.2, z: 2.0 },
     },
+    overviewF2: {
+      id: 'overviewF2',
+      labelAr: 'نظرة الدور التاني',
+      position: { x: -0.1, y: 34.0, z: 28.5 },
+      target: { x: -0.1, y: 5.0, z: 2.0 },
+    },
+    overviewBoth: {
+      id: 'overviewBoth',
+      labelAr: 'عرض الدورين',
+      position: { x: 14.5, y: 31.5, z: 33.5 },
+      target: { x: 0.0, y: 4.5, z: 1.5 },
+    },
     entrance: {
       id: 'entrance',
       labelAr: 'المدخل',
       position: { x: 15.2, y: 8.6, z: 18.2 },
       target: { x: 10.5, y: 1.0, z: 9.0 },
+    },
+    escalator: {
+      id: 'escalator',
+      labelAr: 'السلم الكهربائي',
+      position: { x: 8.2, y: 12.5, z: 21.5 },
+      target: { x: 4.7, y: 2.6, z: 10.5 },
     },
     checkout: {
       id: 'checkout',
@@ -83,10 +187,12 @@ export const STORE_CONFIG = {
     },
   },
 
-  // Orthogonal Walkway Corridors
+  // Orthogonal Walkway Corridors across F1 (A..D) and F2 (E..H)
   corridors: {
+    // -------- FLOOR 1 (الدور الأرضي) --------
     A: {
       code: 'A',
+      floor: 'F1',
       nameAr: 'ممر A',
       subtitleAr: 'فواكه · مخبوزات · مشروبات',
       walkX: 10.5,
@@ -95,6 +201,7 @@ export const STORE_CONFIG = {
     },
     B: {
       code: 'B',
+      floor: 'F1',
       nameAr: 'ممر B',
       subtitleAr: 'مشروبات · معلبات · لحوم',
       walkX: 3.5,
@@ -103,6 +210,7 @@ export const STORE_CONFIG = {
     },
     C: {
       code: 'C',
+      floor: 'F1',
       nameAr: 'ممر C',
       subtitleAr: 'ألبان · أجبان · بقالة',
       walkX: -3.5,
@@ -111,15 +219,54 @@ export const STORE_CONFIG = {
     },
     D: {
       code: 'D',
+      floor: 'F1',
       nameAr: 'ممر D',
-      subtitleAr: 'منظفات · عناية منزلية',
+      subtitleAr: 'منظفات يومية · ورقية',
       walkX: -10.5,
       order: 4,
       color: '#7C3AED',
     },
+
+    // -------- FLOOR 2 (الدور التاني) --------
+    E: {
+      code: 'E',
+      floor: 'F2',
+      nameAr: 'ممر E',
+      subtitleAr: 'أجهزة منزلية وإلكترونيات',
+      walkX: 10.5,
+      order: 5,
+      color: '#2563EB',
+    },
+    F: {
+      code: 'F',
+      floor: 'F2',
+      nameAr: 'ممر F',
+      subtitleAr: 'أدوات مطبخ ومنزل',
+      walkX: 3.5,
+      order: 6,
+      color: '#D97706',
+    },
+    G: {
+      code: 'G',
+      floor: 'F2',
+      nameAr: 'ممر G',
+      subtitleAr: 'ملابس ومفروشات · ألعاب ومكتبية',
+      walkX: -3.5,
+      order: 7,
+      color: '#DB2777',
+    },
+    H: {
+      code: 'H',
+      floor: 'F2',
+      nameAr: 'ممر H',
+      subtitleAr: 'منظفات وعبوات عائلية',
+      walkX: -10.5,
+      order: 8,
+      color: '#0D9488',
+    },
   },
 
-  // Cross-aisle Z coordinates connecting all North-South corridors
+  // Cross-aisle Z coordinates connecting all North-South corridors on both floors
   crossAislesZ: {
     front: 8.0,
     middle: 0.0,
@@ -127,26 +274,50 @@ export const STORE_CONFIG = {
   },
 };
 
-// Category Visual Palette & Metadata (All 7 required Arabic chips)
+// Category Visual Palette & Metadata spanning both F1 and F2
 export const CATEGORIES = [
-  { id: 'all', labelAr: 'الكل', icon: '🏪', color: '#EA580C', bgLight: '#FFF7ED' },
-  { id: 'ألبان', labelAr: 'ألبان', icon: '🥛', color: '#0284C7', bgLight: '#F0F9FF' },
-  { id: 'مخبوزات', labelAr: 'مخبوزات', icon: '🥐', color: '#D97706', bgLight: '#FFFBEB' },
-  { id: 'منظفات', labelAr: 'منظفات', icon: '🫧', color: '#7C3AED', bgLight: '#F5F3FF' },
-  { id: 'مشروبات', labelAr: 'مشروبات', icon: '🧃', color: '#0D9488', bgLight: '#F0FDFA' },
-  { id: 'لحوم', labelAr: 'لحوم', icon: '🥩', color: '#DC2626', bgLight: '#FEF2F2' },
-  { id: 'معلبات', labelAr: 'معلبات', icon: '🥫', color: '#EA580C', bgLight: '#FFF7ED' },
-  { id: 'فواكه', labelAr: 'فواكه', icon: '🍎', color: '#16A34A', bgLight: '#F0FDF4' },
+  { id: 'all', labelAr: 'الكل', floor: 'ALL', icon: '🏪', color: '#EA580C', bgLight: '#FFF7ED' },
+  // Floor 1 Departments
+  { id: 'ألبان', labelAr: 'ألبان', floor: 'F1', icon: '🥛', color: '#0284C7', bgLight: '#F0F9FF' },
+  { id: 'مخبوزات', labelAr: 'مخبوزات', floor: 'F1', icon: '🥐', color: '#D97706', bgLight: '#FFFBEB' },
+  { id: 'فواكه', labelAr: 'فواكه وخضار', floor: 'F1', icon: '🍎', color: '#16A34A', bgLight: '#F0FDF4' },
+  { id: 'لحوم', labelAr: 'لحوم ودواجن', floor: 'F1', icon: '🥩', color: '#DC2626', bgLight: '#FEF2F2' },
+  { id: 'معلبات', labelAr: 'بقالة ومعلبات', floor: 'F1', icon: '🥫', color: '#EA580C', bgLight: '#FFF7ED' },
+  { id: 'مشروبات', labelAr: 'مشروبات', floor: 'F1', icon: '🧃', color: '#0D9488', bgLight: '#F0FDFA' },
+  { id: 'منظفات', labelAr: 'منظفات', floor: 'F1', icon: '🫧', color: '#7C3AED', bgLight: '#F5F3FF' },
+  // Floor 2 Departments
+  { id: 'أجهزة منزلية', labelAr: 'أجهزة منزلية', floor: 'F2', icon: '📺', color: '#2563EB', bgLight: '#EFF6FF' },
+  { id: 'أدوات مطبخ', labelAr: 'أدوات مطبخ', floor: 'F2', icon: '🍳', color: '#B45309', bgLight: '#FFFBEB' },
+  { id: 'عبوات عائلية', labelAr: 'عبوات عائلية', floor: 'F2', icon: '🧻', color: '#0F766E', bgLight: '#F0FDFA' },
+  { id: 'ملابس ومفروشات', labelAr: 'ملابس ومفروشات', floor: 'F2', icon: '👕', color: '#DB2777', bgLight: '#FDF2F8' },
+  { id: 'ألعاب ومكتبية', labelAr: 'ألعاب ومكتبية', floor: 'F2', icon: '🧸', color: '#9333EA', bgLight: '#FAF5FF' },
 ];
 
 export const CATEGORY_MAP = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
 
 /**
- * Deterministically builds all 64 addressable bays (A01..A16, B01..B16, C01..C16, D01..D16).
- * Each corridor has:
- *   - 6 East-side bays (3 Front block + 3 Rear block)
- *   - 6 West-side bays (3 Front block + 3 Rear block)
- *   - 4 Rear perimeter wall bays (along Z = -10.8 facing +Z into rear boulevard Z = -8.4)
+ * Returns the exact 4 physical shelf deck surface heights (local Y in meters above floor slab)
+ * for a given fixtureType. Shared by 3D rack builders AND product coordinate resolvers so
+ * products and shelf-level highlights always align 1:1 with rendered shelf decks.
+ */
+export function getBayShelfDeckHeights(fixtureType) {
+  switch (fixtureType) {
+    case 'produce':
+      return { 1: 0.40, 2: 0.68, 3: 0.96, 4: 1.24 };
+    case 'bakery':
+      return { 1: 0.42, 2: 0.76, 3: 1.10, 4: 1.44 };
+    case 'butcher':
+      return { 1: 0.44, 2: 0.76, 3: 1.08, 4: 1.40 };
+    default:
+      // Standard 4-tier Gondolas, Fridges, Electronics, Houseware, Apparel, Toys, Bulk racks
+      return STORE_CONFIG.shelfHeights;
+  }
+}
+
+/**
+ * Deterministically builds all 128 addressable bays:
+ *   - Floor 1 (F1): A01..A16, B01..B16, C01..C16, D01..D16 (64 bays)
+ *   - Floor 2 (F2): E01..E16, F01..F16, G01..G16, H01..H16 (64 bays)
  */
 function buildDeterministicBayRegistry() {
   const registry = {};
@@ -155,7 +326,20 @@ function buildDeterministicBayRegistry() {
   const frontSectors = [1, 1, 2];
   const rearSectors = [3, 3, 4];
 
+  const sideFromFacing = (facing) => {
+    if (facing === '-X') return 'east';
+    if (facing === '+X') return 'west';
+    return 'rear';
+  };
+
+  const sideLabelAr = (side) => {
+    if (side === 'east') return 'الجانب الشرقي';
+    if (side === 'west') return 'الجانب الغربي';
+    return 'الواجهة الخلفية';
+  };
+
   const register = ({
+    floor = 'F1',
     corridor,
     bayNum,
     sector,
@@ -172,30 +356,40 @@ function buildDeterministicBayRegistry() {
     const numStr = String(bayNum).padStart(2, '0');
     const bayCode = `${corridor}${numStr}`;
     const corridorSector = `${corridor}${sector}`;
+    const side = sideFromFacing(facing);
+
     registry[bayCode] = {
+      floor,
       bayCode,
       bayNum,
+      aisle: corridor,
       corridor,
       sector,
       corridorSector,
-      labelAr: `ممر ${corridorSector} · صف ${bayCode}`,
-      shortBadgeAr: `ممر ${corridorSector} | صف ${bayCode}`,
+      side,
+      sideAr: sideLabelAr(side),
+      labelAr: `${floor} · ممر ${corridorSector} · صف ${bayCode}`,
+      shortBadgeAr: `${floor} | ممر ${corridorSector} | صف ${bayCode}`,
       x,
       z,
       width,
       depth,
       facing, // '+X', '-X', or '+Z'
-      fixtureType, // 'produce' | 'bakery' | 'gondola' | 'butcher' | 'fridge'
+      fixtureType,
       zoneAr,
       walkX,
       walkZ,
     };
   };
 
-  // --- CORRIDOR A (walkX = 10.5) ---
-  // A01..A03: Fresh Produce East Stands (Front)
+  // =========================================================================
+  // FLOOR 1 (الدور الأرضي - F1): Corridors A, B, C, D
+  // =========================================================================
+
+  // --- CORRIDOR A (F1, walkX = 10.5) ---
   frontZ.forEach((z, idx) => {
     register({
+      floor: 'F1',
       corridor: 'A',
       bayNum: idx + 1,
       sector: frontSectors[idx],
@@ -203,15 +397,15 @@ function buildDeterministicBayRegistry() {
       z,
       facing: '-X',
       fixtureType: 'produce',
-      zoneAr: 'جزر الفواكه الطازجة',
-      depth: 1.25,
+      zoneAr: 'جزر الفواكه والخضروات الطازجة',
+      depth: 1.22,
       walkX: 10.5,
       walkZ: z,
     });
   });
-  // A04..A06: Fresh Bakery East Counters (Rear)
   rearZ.forEach((z, idx) => {
     register({
+      floor: 'F1',
       corridor: 'A',
       bayNum: idx + 4,
       sector: rearSectors[idx],
@@ -220,14 +414,14 @@ function buildDeterministicBayRegistry() {
       facing: '-X',
       fixtureType: 'bakery',
       zoneAr: 'مخبوزات وعيش طازج',
-      depth: 1.2,
+      depth: 1.18,
       walkX: 10.5,
       walkZ: z,
     });
   });
-  // A07..A09: Gondola AB East Face (Front — Seasonal Fruits & Natural Juices)
   frontZ.forEach((z, idx) => {
     register({
+      floor: 'F1',
       corridor: 'A',
       bayNum: idx + 7,
       sector: frontSectors[idx],
@@ -240,9 +434,9 @@ function buildDeterministicBayRegistry() {
       walkZ: z,
     });
   });
-  // A10..A12: Gondola AB East Face (Rear — Tea, Coffee & Hot Drinks)
   rearZ.forEach((z, idx) => {
     register({
+      floor: 'F1',
       corridor: 'A',
       bayNum: idx + 10,
       sector: rearSectors[idx],
@@ -250,14 +444,14 @@ function buildDeterministicBayRegistry() {
       z,
       facing: '+X',
       fixtureType: 'gondola',
-      zoneAr: 'شاي وقهوة ومشروبات',
+      zoneAr: 'شاي وقهوة ومشروبات ساخنة',
       walkX: 10.5,
       walkZ: z,
     });
   });
-  // A13..A16: Rear Bakery Oven & Pastry Showcase (Z = -10.8)
   [13.3, 11.5, 9.7, 7.9].forEach((x, idx) => {
     register({
+      floor: 'F1',
       corridor: 'A',
       bayNum: idx + 13,
       sector: 4,
@@ -273,10 +467,10 @@ function buildDeterministicBayRegistry() {
     });
   });
 
-  // --- CORRIDOR B (walkX = 3.5) ---
-  // B01..B03: Gondola AB West Face (Front — Water & Soft Drinks)
+  // --- CORRIDOR B (F1, walkX = 3.5) ---
   frontZ.forEach((z, idx) => {
     register({
+      floor: 'F1',
       corridor: 'B',
       bayNum: idx + 1,
       sector: frontSectors[idx],
@@ -289,9 +483,9 @@ function buildDeterministicBayRegistry() {
       walkZ: z,
     });
   });
-  // B04..B06: Gondola AB West Face (Rear — Family Juices & Malt Drinks)
   rearZ.forEach((z, idx) => {
     register({
+      floor: 'F1',
       corridor: 'B',
       bayNum: idx + 4,
       sector: rearSectors[idx],
@@ -304,9 +498,9 @@ function buildDeterministicBayRegistry() {
       walkZ: z,
     });
   });
-  // B07..B09: Gondola BC East Face (Front — Canned Tuna, Foul, Tomato Paste)
   frontZ.forEach((z, idx) => {
     register({
+      floor: 'F1',
       corridor: 'B',
       bayNum: idx + 7,
       sector: frontSectors[idx],
@@ -319,9 +513,9 @@ function buildDeterministicBayRegistry() {
       walkZ: z,
     });
   });
-  // B10..B12: Gondola BC East Face (Rear — Egyptian Rice, Pasta & Oils)
   rearZ.forEach((z, idx) => {
     register({
+      floor: 'F1',
       corridor: 'B',
       bayNum: idx + 10,
       sector: rearSectors[idx],
@@ -329,14 +523,14 @@ function buildDeterministicBayRegistry() {
       z,
       facing: '+X',
       fixtureType: 'gondola',
-      zoneAr: 'أرز ومكرونة وزيوت',
+      zoneAr: 'أرز ومكرونة وزيوت وسمن',
       walkX: 3.5,
       walkZ: z,
     });
   });
-  // B13..B16: Rear Fresh Butchery & Poultry Counter (Z = -10.85)
   [5.75, 3.95, 2.15, 0.35].forEach((x, idx) => {
     register({
+      floor: 'F1',
       corridor: 'B',
       bayNum: idx + 13,
       sector: 4,
@@ -346,16 +540,16 @@ function buildDeterministicBayRegistry() {
       fixtureType: 'butcher',
       zoneAr: 'جزارة اللحوم والدواجن الطازجة',
       width: 1.72,
-      depth: 1.2,
+      depth: 1.18,
       walkX: x,
       walkZ: -8.4,
     });
   });
 
-  // --- CORRIDOR C (walkX = -3.5) ---
-  // C01..C03: Gondola BC West Face (Front — Honey, Jam, Halawa & Olives)
+  // --- CORRIDOR C (F1, walkX = -3.5) ---
   frontZ.forEach((z, idx) => {
     register({
+      floor: 'F1',
       corridor: 'C',
       bayNum: idx + 1,
       sector: frontSectors[idx],
@@ -363,14 +557,14 @@ function buildDeterministicBayRegistry() {
       z,
       facing: '-X',
       fixtureType: 'gondola',
-      zoneAr: 'عسل ومربى وحلاوة ومعلبات',
+      zoneAr: 'عسل ومربى وحلاوة وبقالة',
       walkX: -3.5,
       walkZ: z,
     });
   });
-  // C04..C06: Gondola BC West Face (Rear — UHT Milk & Cream)
   rearZ.forEach((z, idx) => {
     register({
+      floor: 'F1',
       corridor: 'C',
       bayNum: idx + 4,
       sector: rearSectors[idx],
@@ -383,9 +577,9 @@ function buildDeterministicBayRegistry() {
       walkZ: z,
     });
   });
-  // C07..C09: Gondola CD East Face (Front — Cheese Spreads, Ghee & Butter)
   frontZ.forEach((z, idx) => {
     register({
+      floor: 'F1',
       corridor: 'C',
       bayNum: idx + 7,
       sector: frontSectors[idx],
@@ -398,9 +592,9 @@ function buildDeterministicBayRegistry() {
       walkZ: z,
     });
   });
-  // C10..C12: Gondola CD East Face (Rear — Yogurt, Rayeb & Desserts)
   rearZ.forEach((z, idx) => {
     register({
+      floor: 'F1',
       corridor: 'C',
       bayNum: idx + 10,
       sector: rearSectors[idx],
@@ -413,9 +607,9 @@ function buildDeterministicBayRegistry() {
       walkZ: z,
     });
   });
-  // C13..C16: Rear Multi-Deck Dairy & Deli Cheese Chiller Wall (Z = -10.85)
   [-1.75, -3.55, -5.35, -7.15].forEach((x, idx) => {
     register({
+      floor: 'F1',
       corridor: 'C',
       bayNum: idx + 13,
       sector: 4,
@@ -431,10 +625,10 @@ function buildDeterministicBayRegistry() {
     });
   });
 
-  // --- CORRIDOR D (walkX = -10.5) ---
-  // D01..D03: Gondola CD West Face (Front — Paper Goods & Facial Tissues)
+  // --- CORRIDOR D (F1, walkX = -10.5) ---
   frontZ.forEach((z, idx) => {
     register({
+      floor: 'F1',
       corridor: 'D',
       bayNum: idx + 1,
       sector: frontSectors[idx],
@@ -442,14 +636,14 @@ function buildDeterministicBayRegistry() {
       z,
       facing: '-X',
       fixtureType: 'gondola',
-      zoneAr: 'مناديل ومنتجات ورقية',
+      zoneAr: 'مناديل ومنتجات ورقية يومية',
       walkX: -10.5,
       walkZ: z,
     });
   });
-  // D04..D06: Gondola CD West Face (Rear — Dishwashing Liquids & Sponges)
   rearZ.forEach((z, idx) => {
     register({
+      floor: 'F1',
       corridor: 'D',
       bayNum: idx + 4,
       sector: rearSectors[idx],
@@ -462,9 +656,9 @@ function buildDeterministicBayRegistry() {
       walkZ: z,
     });
   });
-  // D07..D09: West Wall Gondola (Front — Automatic Laundry Detergents & Softeners)
   frontZ.forEach((z, idx) => {
     register({
+      floor: 'F1',
       corridor: 'D',
       bayNum: idx + 7,
       sector: frontSectors[idx],
@@ -477,9 +671,9 @@ function buildDeterministicBayRegistry() {
       walkZ: z,
     });
   });
-  // D10..D12: West Wall Gondola (Rear — Disinfectants, Bleach & Floor Cleaners)
   rearZ.forEach((z, idx) => {
     register({
+      floor: 'F1',
       corridor: 'D',
       bayNum: idx + 10,
       sector: rearSectors[idx],
@@ -492,9 +686,9 @@ function buildDeterministicBayRegistry() {
       walkZ: z,
     });
   });
-  // D13..D16: Rear West Bulk Detergents & Home Care Wall (Z = -10.85)
   [-9.15, -10.95, -12.75, -14.55].forEach((x, idx) => {
     register({
+      floor: 'F1',
       corridor: 'D',
       bayNum: idx + 13,
       sector: 4,
@@ -502,7 +696,327 @@ function buildDeterministicBayRegistry() {
       z: -10.85,
       facing: '+Z',
       fixtureType: 'gondola',
-      zoneAr: 'عبوات التوفير للمنظفات',
+      zoneAr: 'العناية الشخصية والمنزلية',
+      width: 1.72,
+      depth: 1.05,
+      walkX: x,
+      walkZ: -8.4,
+    });
+  });
+
+  // =========================================================================
+  // FLOOR 2 (الدور التاني - F2): Corridors E, F, G, H (Matching X/Z Grid Above F1)
+  // =========================================================================
+
+  // --- CORRIDOR E (F2, walkX = 10.5): Home Appliances & Electronics ---
+  frontZ.forEach((z, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'E',
+      bayNum: idx + 1,
+      sector: frontSectors[idx],
+      x: 14.2,
+      z,
+      facing: '-X',
+      fixtureType: 'electronics',
+      zoneAr: 'شاشات سمارت وإلكترونيات منزلية',
+      walkX: 10.5,
+      walkZ: z,
+    });
+  });
+  rearZ.forEach((z, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'E',
+      bayNum: idx + 4,
+      sector: rearSectors[idx],
+      x: 14.2,
+      z,
+      facing: '-X',
+      fixtureType: 'electronics',
+      zoneAr: 'ميكروويف وقلايات هوائية وأفران',
+      walkX: 10.5,
+      walkZ: z,
+    });
+  });
+  frontZ.forEach((z, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'E',
+      bayNum: idx + 7,
+      sector: frontSectors[idx],
+      x: 7.52,
+      z,
+      facing: '+X',
+      fixtureType: 'electronics',
+      zoneAr: 'خلاطات وكبّات وغلايات كهربائية',
+      walkX: 10.5,
+      walkZ: z,
+    });
+  });
+  rearZ.forEach((z, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'E',
+      bayNum: idx + 10,
+      sector: rearSectors[idx],
+      x: 7.52,
+      z,
+      facing: '+X',
+      fixtureType: 'electronics',
+      zoneAr: 'مكاوي بخار ومكانس كهربائية',
+      walkX: 10.5,
+      walkZ: z,
+    });
+  });
+  [13.3, 11.5, 9.7, 7.9].forEach((x, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'E',
+      bayNum: idx + 13,
+      sector: 4,
+      x,
+      z: -10.85,
+      facing: '+Z',
+      fixtureType: 'electronics',
+      zoneAr: 'مراوح وتكييفات وأجهزة موسمية',
+      width: 1.72,
+      depth: 1.1,
+      walkX: x,
+      walkZ: -8.4,
+    });
+  });
+
+  // --- CORRIDOR F (F2, walkX = 3.5): Kitchenware & Houseware ---
+  frontZ.forEach((z, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'F',
+      bayNum: idx + 1,
+      sector: frontSectors[idx],
+      x: 6.48,
+      z,
+      facing: '-X',
+      fixtureType: 'houseware',
+      zoneAr: 'أطقم حلل وطاسات تيفال وجرانيت',
+      walkX: 3.5,
+      walkZ: z,
+    });
+  });
+  rearZ.forEach((z, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'F',
+      bayNum: idx + 4,
+      sector: rearSectors[idx],
+      x: 6.48,
+      z,
+      facing: '-X',
+      fixtureType: 'houseware',
+      zoneAr: 'صواني فرن وبايركس حراري',
+      walkX: 3.5,
+      walkZ: z,
+    });
+  });
+  frontZ.forEach((z, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'F',
+      bayNum: idx + 7,
+      sector: frontSectors[idx],
+      x: 0.52,
+      z,
+      facing: '+X',
+      fixtureType: 'houseware',
+      zoneAr: 'علب حفظ الطعام وترامس حرارية',
+      walkX: 3.5,
+      walkZ: z,
+    });
+  });
+  rearZ.forEach((z, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'F',
+      bayNum: idx + 10,
+      sector: rearSectors[idx],
+      x: 0.52,
+      z,
+      facing: '+X',
+      fixtureType: 'houseware',
+      zoneAr: 'أدوات مائدة ومستلزمات مطبخ',
+      walkX: 3.5,
+      walkZ: z,
+    });
+  });
+  [5.75, 3.95, 2.15, 0.35].forEach((x, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'F',
+      bayNum: idx + 13,
+      sector: 4,
+      x,
+      z: -10.85,
+      facing: '+Z',
+      fixtureType: 'houseware',
+      zoneAr: 'أطقم سفرة وزجاجيات وكريستال',
+      width: 1.72,
+      depth: 1.1,
+      walkX: x,
+      walkZ: -8.4,
+    });
+  });
+
+  // --- CORRIDOR G (F2, walkX = -3.5): Apparel, Textiles, Toys & Stationery ---
+  frontZ.forEach((z, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'G',
+      bayNum: idx + 1,
+      sector: frontSectors[idx],
+      x: -0.52,
+      z,
+      facing: '-X',
+      fixtureType: 'apparel',
+      zoneAr: 'فوط ومفروشات قطن مصري',
+      walkX: -3.5,
+      walkZ: z,
+    });
+  });
+  rearZ.forEach((z, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'G',
+      bayNum: idx + 4,
+      sector: rearSectors[idx],
+      x: -0.52,
+      z,
+      facing: '-X',
+      fixtureType: 'apparel',
+      zoneAr: 'ملابس قطنية ومخدات وملايات',
+      walkX: -3.5,
+      walkZ: z,
+    });
+  });
+  frontZ.forEach((z, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'G',
+      bayNum: idx + 7,
+      sector: frontSectors[idx],
+      x: -6.48,
+      z,
+      facing: '+X',
+      fixtureType: 'toys',
+      zoneAr: 'ألعاب أطفال ومكعبات تعليمية',
+      walkX: -3.5,
+      walkZ: z,
+    });
+  });
+  rearZ.forEach((z, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'G',
+      bayNum: idx + 10,
+      sector: rearSectors[idx],
+      x: -6.48,
+      z,
+      facing: '+X',
+      fixtureType: 'toys',
+      zoneAr: 'ألعاب ريموت وهدايا وعرائس',
+      walkX: -3.5,
+      walkZ: z,
+    });
+  });
+  [-1.75, -3.55, -5.35, -7.15].forEach((x, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'G',
+      bayNum: idx + 13,
+      sector: 4,
+      x,
+      z: -10.85,
+      facing: '+Z',
+      fixtureType: 'toys',
+      zoneAr: 'مستلزمات مدرسية وأدوات مكتبية',
+      width: 1.72,
+      depth: 1.1,
+      walkX: x,
+      walkZ: -8.4,
+    });
+  });
+
+  // --- CORRIDOR H (F2, walkX = -10.5): Bulk Cleaning & Paper Products ---
+  frontZ.forEach((z, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'H',
+      bayNum: idx + 1,
+      sector: frontSectors[idx],
+      x: -7.52,
+      z,
+      facing: '-X',
+      fixtureType: 'bulk',
+      zoneAr: 'عبوات عائلية مساحيق وجل غسيل',
+      walkX: -10.5,
+      walkZ: z,
+    });
+  });
+  rearZ.forEach((z, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'H',
+      bayNum: idx + 4,
+      sector: rearSectors[idx],
+      x: -7.52,
+      z,
+      facing: '-X',
+      fixtureType: 'bulk',
+      zoneAr: 'عبوات توفير مطهرات ومنظفات',
+      walkX: -10.5,
+      walkZ: z,
+    });
+  });
+  frontZ.forEach((z, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'H',
+      bayNum: idx + 7,
+      sector: frontSectors[idx],
+      x: -14.2,
+      z,
+      facing: '+X',
+      fixtureType: 'bulk',
+      zoneAr: 'رولات مناديل مطبخ وتواليت جامبو',
+      walkX: -10.5,
+      walkZ: z,
+    });
+  });
+  rearZ.forEach((z, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'H',
+      bayNum: idx + 10,
+      sector: rearSectors[idx],
+      x: -14.2,
+      z,
+      facing: '+X',
+      fixtureType: 'bulk',
+      zoneAr: 'جرادل عصر ومسّاحات ومكانس يدوية',
+      walkX: -10.5,
+      walkZ: z,
+    });
+  });
+  [-9.15, -10.95, -12.75, -14.55].forEach((x, idx) => {
+    register({
+      floor: 'F2',
+      corridor: 'H',
+      bayNum: idx + 13,
+      sector: 4,
+      x,
+      z: -10.85,
+      facing: '+Z',
+      fixtureType: 'bulk',
+      zoneAr: 'صناديق تنظيم وتخزين منزلي',
       width: 1.72,
       depth: 1.05,
       walkX: x,
@@ -516,68 +1030,120 @@ function buildDeterministicBayRegistry() {
 export const BAY_REGISTRY = buildDeterministicBayRegistry();
 
 /**
- * Resolves exact 3D product shelf coordinates and metadata from a deterministic bayCode + shelfLevel.
- * Editing a bay's coordinates in BAY_REGISTRY automatically updates both the 3D rack AND product pins!
- *
- * @param {string} bayCode - e.g. 'A02', 'B12', 'C14', 'D10'
- * @param {number} shelfLevel - 1 (bottom) .. 4 (top)
- * @param {number} lateralOffset - optional offset along bay width in meters (-0.45 .. +0.45)
+ * Single Shared Deterministic Coordinate Helper:
+ * Computes exact 3D product slot coordinates, shelf deck height, side, floor elevation,
+ * and human-readable Arabic/English badges from ({ floor, aisle, bay, side, level, lateralOffset })
+ * OR legacy (bayCode, shelfLevel, lateralOffset).
  */
-export function resolveProductLocation(bayCode, shelfLevel = 2, lateralOffset = 0) {
-  const bay = BAY_REGISTRY[bayCode];
-  if (!bay) {
-    throw new Error(`Unknown bayCode "${bayCode}" in storeLayout.js`);
+export function computeShelfSlotCoordinates({
+  floor,
+  aisle,
+  bay,
+  bayCode: explicitBayCode,
+  side,
+  level = 2,
+  lateralOffset = 0,
+}) {
+  let resolvedCode = explicitBayCode;
+  if (!resolvedCode) {
+    let corr = String(aisle || 'A').toUpperCase();
+    // If caller passed F2 + A..D, map seamlessly to F2's E..H corridors
+    if (floor === 'F2' && ['A', 'B', 'C', 'D'].includes(corr)) {
+      const f2Map = { A: 'E', B: 'F', C: 'G', D: 'H' };
+      corr = f2Map[corr];
+    }
+    const num = typeof bay === 'number' ? String(bay).padStart(2, '0') : String(bay || '01').padStart(2, '0');
+    resolvedCode = `${corr}${num}`;
   }
 
-  const clampedShelf = Math.max(1, Math.min(4, shelfLevel));
-  // Produce and butcher counters have lower ergonomic display heights
-  let y = STORE_CONFIG.shelfHeights[clampedShelf];
-  if (bay.fixtureType === 'produce') {
-    y = 0.72 + (clampedShelf - 1) * 0.16;
-  } else if (bay.fixtureType === 'butcher') {
-    y = 0.88 + (clampedShelf - 1) * 0.12;
-  } else if (bay.fixtureType === 'bakery') {
-    y = 0.65 + (clampedShelf - 1) * 0.26;
+  const bayObj = BAY_REGISTRY[resolvedCode];
+  if (!bayObj) {
+    throw new Error(`Unknown bayCode "${resolvedCode}" in storeLayout.js`);
   }
 
-  // Push product marker slightly toward the aisle-facing edge of the shelf
-  const frontOutset = 0.34;
-  let x = bay.x;
-  let z = bay.z;
+  const resolvedFloor = bayObj.floor;
+  const floorCfg = STORE_CONFIG.floors[resolvedFloor];
+  const clampedShelf = Math.max(1, Math.min(4, Number(level) || 2));
 
-  if (bay.facing === '+X') {
+  // Exact deck surface height + product center offset so item rests directly on its physical shelf level
+  const deckHeights = getBayShelfDeckHeights(bayObj.fixtureType);
+  const deckY = deckHeights[clampedShelf];
+  const localY = deckY + 0.13;
+  const worldY = floorCfg.baseY + localY;
+
+  // Push product slot toward the aisle-facing front edge of that shelf level
+  const frontOutset = 0.24;
+  let x = bayObj.x;
+  let z = bayObj.z;
+
+  if (bayObj.facing === '+X') {
     x += frontOutset;
     z += lateralOffset;
-  } else if (bay.facing === '-X') {
+  } else if (bayObj.facing === '-X') {
     x -= frontOutset;
     z += lateralOffset;
-  } else if (bay.facing === '+Z') {
+  } else if (bayObj.facing === '+Z') {
     z += frontOutset;
     x += lateralOffset;
   }
 
+  const resolvedSide = side || bayObj.side;
+
   return {
-    corridor: bay.corridor,
-    sector: bay.sector,
-    corridorSector: bay.corridorSector,
-    bayCode: bay.bayCode,
-    bayNum: bay.bayNum,
+    floor: resolvedFloor,
+    floorNumber: floorCfg.number,
+    floorLabelAr: floorCfg.shortAr,
+    corridor: bayObj.corridor,
+    aisle: bayObj.aisle,
+    sector: bayObj.sector,
+    corridorSector: bayObj.corridorSector,
+    bayCode: bayObj.bayCode,
+    bayNum: bayObj.bayNum,
+    side: resolvedSide,
+    sideAr: bayObj.sideAr,
     shelfLevel: clampedShelf,
-    zoneAr: bay.zoneAr,
-    locationLabelAr: `ممر ${bay.corridorSector} · صف ${bay.bayCode}`,
-    receiptBadgeAr: `ممر ${bay.corridorSector} | صف ${bay.bayCode}`,
+    deckY: Number(deckY.toFixed(2)),
+    zoneAr: bayObj.zoneAr,
+    locationLabelAr: `${resolvedFloor} · ممر ${bayObj.corridorSector} · صف ${bayObj.bayCode}`,
+    fullLocationAr: `${resolvedFloor} · ممر ${bayObj.corridorSector} · صف ${bayObj.bayCode} · رف ${clampedShelf}`,
+    receiptBadgeAr: `${resolvedFloor} | ممر ${bayObj.corridorSector} | صف ${bayObj.bayCode}`,
     shelfLabelAr: `رف ${clampedShelf}`,
-    codeEn: `${bay.corridorSector} · ${bay.bayCode} · S${clampedShelf}`,
-    coordinates: {
+    codeEn: `${resolvedFloor} · ${bayObj.corridorSector} · ${bayObj.bayCode} · S${clampedShelf}`,
+    // Local coordinates relative to the product's floor deck (Y above floor slab)
+    localCoordinates: {
       x: Number(x.toFixed(2)),
-      y: Number(y.toFixed(2)),
+      y: Number(localY.toFixed(2)),
       z: Number(z.toFixed(2)),
     },
-    walkPoint: {
-      x: Number(bay.walkX.toFixed(2)),
-      y: 0.06,
-      z: Number(bay.walkZ.toFixed(2)),
+    // Standard 3D coordinates (using floor baseY)
+    coordinates: {
+      x: Number(x.toFixed(2)),
+      y: Number(worldY.toFixed(2)),
+      z: Number(z.toFixed(2)),
     },
-    facing: bay.facing,
+    lateralOffset: Number(lateralOffset.toFixed(2)),
+    walkPoint: {
+      x: Number(bayObj.walkX.toFixed(2)),
+      y: Number((floorCfg.baseY + 0.06).toFixed(2)),
+      localY: 0.06,
+      z: Number(bayObj.walkZ.toFixed(2)),
+      floor: resolvedFloor,
+    },
+    facing: bayObj.facing,
   };
+}
+
+/**
+ * Backward-compatible wrapper accepting either (bayCode, shelfLevel, lateralOffset)
+ * or an options object ({ floor, aisle, bay, side, level, lateralOffset }).
+ */
+export function resolveProductLocation(bayCodeOrOpts, shelfLevel = 2, lateralOffset = 0) {
+  if (typeof bayCodeOrOpts === 'object' && bayCodeOrOpts !== null) {
+    return computeShelfSlotCoordinates(bayCodeOrOpts);
+  }
+  return computeShelfSlotCoordinates({
+    bayCode: bayCodeOrOpts,
+    level: shelfLevel,
+    lateralOffset,
+  });
 }

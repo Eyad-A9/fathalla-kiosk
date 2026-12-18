@@ -1,13 +1,16 @@
 /**
- * Fathalla Market Kiosk — "ورقة خط السير والمواقع" (Simplified Wayfinding Route Slip Modal)
+ * Fathalla Market Kiosk — "صورة المسار النهائي وفاتورة المواقع" Modal
  *
- * Pure wayfinding guide (no quantities, no prices):
- *   - Shows ordered walking checklist from Entrance -> Stops 1..N -> Checkout
- *   - Exact aisle/bay/shelf location badges
- *   - Scannable QR code to carry the path on mobile + Print & Reset buttons
+ * Features:
+ *   - Prominently renders the high-resolution offline 2D schematic route blueprint PNG (1080×1920+)
+ *   - "📸 وضع التصوير بالكاميرا" (Fullscreen, max-contrast, clutter-free snapshot mode for mobile camera photos)
+ *   - "⬇️ تحميل الصورة (PNG)" (Instant client-side PNG download)
+ *   - "🖨️ طباعة" (Print-friendly output)
+ *   - Defaults to Light High-Contrast export style for glare-free photos (with optional Dark export switch)
+ *   - Adapts cleanly to Cart Mode (shows qty & EGP total) vs Route-Only Mode (pure wayfinding, no prices)
  */
 
-import { renderQRToCanvas } from '../utils/qrGenerator.js';
+import { generateRouteBlueprintImage } from '../utils/routeImageExporter.js';
 
 export class ReceiptModal {
   constructor({ modalEl, onResetKiosk, onFocusItem3D }) {
@@ -16,117 +19,137 @@ export class ReceiptModal {
     this.onFocusItem3D = onFocusItem3D;
 
     this.timerInterval = null;
-    this.autoResetSeconds = 60;
-    this.remainingSeconds = 60;
+    this.autoResetSeconds = 75;
+    this.remainingSeconds = 75;
     this.timerPaused = false;
     this.isOpen = false;
+    this.isCameraFullscreen = false;
+
+    this.currentRouteData = null;
+    this.currentImageStyle = 'light'; // Default light high-contrast even in Dark Mode!
+    this.latestExport = null;
+    this.currentListId = '';
+    this.currentTimestamp = null;
   }
 
-  open({ routeData }) {
+  async open({ routeData }) {
+    if (!routeData || !routeData.orderedItems?.length) return;
+
     this.isOpen = true;
-    const now = new Date();
-    const listId = `FM-${String(now.getHours()).padStart(2, '0')}${String(
-      now.getMinutes()
+    this.isCameraFullscreen = false;
+    this.currentRouteData = routeData;
+    this.currentImageStyle = 'light';
+    this.currentTimestamp = new Date();
+    this.currentListId = `FM-${String(this.currentTimestamp.getHours()).padStart(2, '0')}${String(
+      this.currentTimestamp.getMinutes()
     ).padStart(2, '0')}-${100 + ((routeData.orderedItems.length * 37) % 899)}`;
 
-    const timeStr = now.toLocaleTimeString('ar-EG', {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-
-    const stepsHtml = routeData.orderedItems
-      .map(
-        (entry, idx) => `
-        <div class="receipt-item-row">
-          <div class="receipt-item-main">
-            <span class="receipt-stop-circle">${idx + 1}</span>
-            <div class="receipt-item-info">
-              <div class="receipt-item-name">${entry.product.icon} ${entry.product.nameAr}</div>
-              <div class="receipt-item-sub">${entry.product.zoneAr}</div>
-            </div>
-          </div>
-          <div class="receipt-item-loc">
-            <span class="loc-badge-exact">${entry.product.receiptBadgeAr}</span>
-            <span class="loc-shelf-sub">${entry.product.shelfLabelAr}</span>
-          </div>
-        </div>
-      `
-      )
-      .join('');
+    const isCartMode = routeData.appMode === 'cart';
+    const modalTitle = isCartMode
+      ? 'صورة مسار التسوق وفاتورة المواقع'
+      : 'صورة المسار النهائي (بدون إنترنت)';
 
     this.modalEl.innerHTML = `
-      <div class="receipt-backdrop" data-close-receipt="true"></div>
+      <div class="receipt-backdrop no-print" data-close-receipt="true"></div>
+
       <div class="receipt-dialog" role="dialog" aria-modal="true" aria-labelledby="receiptTitle">
+        <!-- Top Header -->
         <div class="receipt-topbar no-print">
           <div class="receipt-notice-tag">
-            <span>🧭</span>
-            <span>ورقة خط السير ومواقع الرفوف بالترتيب</span>
+            <span>📸</span>
+            <span id="receiptTitle">${modalTitle}</span>
           </div>
-          <button type="button" class="btn-icon-close" data-close-receipt="true" aria-label="إغلاق">
-            ✕
-          </button>
+
+          <div class="receipt-topbar-controls">
+            <div class="img-style-toggle" role="group" aria-label="نمط الصورة">
+              <button type="button" class="btn-img-style is-active" data-img-style="light">
+                ☀️ فاتح للتصوير
+              </button>
+              <button type="button" class="btn-img-style" data-img-style="dark">
+                🌙 داكن
+              </button>
+            </div>
+
+            <button type="button" class="btn-icon-close" data-close-receipt="true" aria-label="إغلاق">
+              ✕
+            </button>
+          </div>
         </div>
 
-        <div class="receipt-paper" id="printableReceipt">
-          <header class="receipt-header">
-            <div class="receipt-brand-row">
-              <div class="receipt-logo-mark">فتح الله</div>
-              <div>
-                <h2 id="receiptTitle" class="receipt-title">دليل مسار المشتريات بالترتيب</h2>
-                <p class="receipt-branch">فتح الله ماركت - فرع تجريبي · الوقت: ${timeStr}</p>
-              </div>
-            </div>
-
-            <div class="receipt-walk-banner">
-              <span>🚶 الترتيب الأسهل: <strong>المدخل ← ${routeData.corridorGroups
-                .map((g) => g.nameAr)
-                .join(' ← ')} ← الكاشير</strong></span>
-              <span>(${routeData.orderedItems.length} أصناف · ~${routeData.estimatedMinutes} دقائق مشي)</span>
-            </div>
-          </header>
-
-          <section class="receipt-steps-box">
-            <div class="receipt-endpoint-row start">🚪 البداية: المدخل الرئيسي</div>
-            ${stepsHtml}
-            <div class="receipt-endpoint-row finish">💳 النهاية: التوجه إلى الكاشير والمحاسبة</div>
-          </section>
-
-          <footer class="receipt-qr-footer">
-            <div class="qr-canvas-wrap">
-              <canvas id="receiptQrCanvas" width="136" height="136"></canvas>
-            </div>
-            <div class="qr-instructions">
-              <strong>افتح خط السير على موبايلك</strong>
-              <p>امسح كود QR لاصطحاب ترتيب الممرات والرفوف معك أثناء المشي داخل السوبر ماركت.</p>
-              <div class="qr-code-id" dir="ltr">PATH: ${listId} · ${routeData.stops
-      .map((s) => s.bayCode)
-      .join(' → ')} → CHECKOUT</div>
-            </div>
-          </footer>
+        <!-- Quick Summary Strip -->
+        <div class="receipt-summary-strip no-print">
+          <div class="summary-chips">
+            <span class="sum-pill">📍 ${routeData.stops.length} محطات (${routeData.orderedItems.length} صنف)</span>
+            <span class="sum-pill">🚶 ~${routeData.totalDistanceMeters} متر (${routeData.estimatedMinutes} دقائق)</span>
+            ${
+              routeData.requiresF2
+                ? `<span class="sum-pill sum-pill-f2">🏢 يشمل صعود للدور التاني (F2)</span>`
+                : `<span class="sum-pill">🏢 الدور الأرضي (F1)</span>`
+            }
+            ${
+              isCartMode
+                ? `<span class="sum-pill sum-pill-price">💰 الإجمالي التقديري: ${routeData.estimatedTotalEGP.toLocaleString(
+                    'ar-EG'
+                  )} ج.م</span>`
+                : ''
+            }
+          </div>
+          <span class="offline-hint-tag">صوّر الخريطة بموبايلك للتنقل بدون إنترنت</span>
         </div>
 
+        <!-- High-Resolution Generated 2D Blueprint Route Image Preview -->
+        <div class="receipt-blueprint-stage" id="printableReceipt">
+          <div class="blueprint-loading" id="blueprintLoading">جارٍ تجهيز صورة المسار عالية الدقة...</div>
+          <img
+            id="routeBlueprintImg"
+            class="route-blueprint-img"
+            alt="خريطة مسار التسوق الأسرع في فتح الله ماركت"
+            hidden
+          />
+        </div>
+
+        <!-- Action Toolbar & Auto-Reset Timer -->
         <div class="receipt-actions-bar no-print">
           <div class="auto-reset-strip" id="autoResetStrip">
             <div class="timer-status">
               <span class="timer-dot" id="timerDot"></span>
-              <span id="timerText">تجهيز الشاشة لعميل جديد تلقائياً خلال <strong>60</strong> ثانية</span>
+              <span id="timerText">تجهيز الشاشة لعميل جديد تلقائياً خلال <strong>75</strong> ثانية</span>
             </div>
             <button type="button" class="btn-timer-toggle" id="btnToggleTimer">
-              ⏸ إيقاف المؤقت (وضع التجربة)
+              ⏸ إيقاف المؤقت
             </button>
           </div>
 
           <div class="receipt-btn-row">
-            <button type="button" class="btn-kiosk btn-map-preview" data-close-receipt="true">
-              🗺️ العودة للخريطة
+            <button type="button" class="btn-kiosk btn-camera-mode" id="btnCameraSnapshotMode">
+              📸 وضع التصوير بالكاميرا
+            </button>
+            <button type="button" class="btn-kiosk btn-download-png" id="btnDownloadRoutePng">
+              ⬇️ تحميل الصورة (PNG)
             </button>
             <button type="button" class="btn-kiosk btn-print-receipt" id="btnPrintReceipt">
-              🖨️ طباعة الورقة
+              🖨️ طباعة
+            </button>
+            <button type="button" class="btn-kiosk btn-map-preview" data-close-receipt="true">
+              🗺️ الخريطة 3D
             </button>
             <button type="button" class="btn-kiosk btn-reset-kiosk" id="btnResetKiosk">
-              🔄 قائمة جديدة
+              🔄 عميل جديد
             </button>
           </div>
+        </div>
+      </div>
+
+      <!-- ==================== FULLSCREEN CLUTTER-FREE CAMERA SNAPSHOT OVERLAY ==================== -->
+      <div class="camera-fullscreen-overlay no-print" id="cameraFullscreenOverlay" hidden>
+        <div class="camera-overlay-topbar">
+          <span class="camera-overlay-badge">📸 وجّه كاميرا الموبايل لتصوير المسار بالكامل (يعمل بدون إنترنت)</span>
+          <button type="button" class="btn-exit-camera" id="btnExitCameraMode">
+            ✕ إغلاق وضع التصوير
+          </button>
+        </div>
+        <div class="camera-overlay-img-wrap">
+          <img id="cameraFullscreenImg" alt="صورة المسار النهائي للتصوير" />
         </div>
       </div>
     `;
@@ -134,21 +157,70 @@ export class ReceiptModal {
     this.modalEl.classList.add('is-open');
     this.modalEl.setAttribute('aria-hidden', 'false');
 
-    const qrCanvas = this.modalEl.querySelector('#receiptQrCanvas');
-    if (qrCanvas) {
-      const qrPayload = `FATHALLA|${listId}|STOPS:${routeData.stops
-        .map((s) => `${s.stopNumber}:${s.bayCode}`)
-        .join(',')}|END:CHECKOUT`;
-      renderQRToCanvas(qrCanvas, qrPayload, { size: 136 });
-    }
-
     this._bindModalEvents();
     this._startAutoResetTimer();
+    await this._renderBlueprintImage('light');
+  }
+
+  async _renderBlueprintImage(style) {
+    if (!this.currentRouteData) return;
+    this.currentImageStyle = style;
+
+    this.modalEl.querySelectorAll('[data-img-style]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.getAttribute('data-img-style') === style);
+    });
+
+    const loadingEl = this.modalEl.querySelector('#blueprintLoading');
+    const imgEl = this.modalEl.querySelector('#routeBlueprintImg');
+    const camImgEl = this.modalEl.querySelector('#cameraFullscreenImg');
+
+    if (loadingEl) loadingEl.hidden = false;
+
+    const exported = await generateRouteBlueprintImage(this.currentRouteData, {
+      style,
+      listId: this.currentListId,
+      timestamp: this.currentTimestamp,
+    });
+    this.latestExport = exported;
+
+    if (imgEl) {
+      imgEl.src = exported.dataUrl;
+      imgEl.hidden = false;
+    }
+    if (camImgEl) {
+      camImgEl.src = exported.dataUrl;
+    }
+    if (loadingEl) loadingEl.hidden = true;
+  }
+
+  toggleCameraFullscreen(forceState) {
+    const nextState = typeof forceState === 'boolean' ? forceState : !this.isCameraFullscreen;
+    this.isCameraFullscreen = nextState;
+    const overlay = this.modalEl.querySelector('#cameraFullscreenOverlay');
+    if (!overlay) return;
+
+    overlay.hidden = !nextState;
+    if (nextState) {
+      // Pause auto-reset while shopper is taking a photo!
+      this.timerPaused = true;
+      this._updateTimerUI();
+    }
+  }
+
+  downloadPNG() {
+    if (!this.latestExport?.dataUrl) return;
+    const link = document.createElement('a');
+    link.download = `fathalla-route-${this.currentListId}.png`;
+    link.href = this.latestExport.dataUrl;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
   }
 
   close() {
     this._stopAutoResetTimer();
     this.isOpen = false;
+    this.isCameraFullscreen = false;
     this.modalEl.classList.remove('is-open');
     this.modalEl.setAttribute('aria-hidden', 'true');
   }
@@ -156,6 +228,31 @@ export class ReceiptModal {
   _bindModalEvents() {
     this.modalEl.querySelectorAll('[data-close-receipt="true"]').forEach((btn) => {
       btn.addEventListener('click', () => this.close());
+    });
+
+    this.modalEl.querySelectorAll('[data-img-style]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextStyle = btn.getAttribute('data-img-style') || 'light';
+        this._renderBlueprintImage(nextStyle);
+      });
+    });
+
+    this.modalEl.querySelector('#btnCameraSnapshotMode')?.addEventListener('click', () => {
+      this.toggleCameraFullscreen(true);
+    });
+
+    this.modalEl.querySelector('#btnExitCameraMode')?.addEventListener('click', () => {
+      this.toggleCameraFullscreen(false);
+    });
+
+    this.modalEl.querySelector('#cameraFullscreenOverlay')?.addEventListener('click', (e) => {
+      if (e.target.id === 'cameraFullscreenOverlay') {
+        this.toggleCameraFullscreen(false);
+      }
+    });
+
+    this.modalEl.querySelector('#btnDownloadRoutePng')?.addEventListener('click', () => {
+      this.downloadPNG();
     });
 
     this.modalEl.querySelector('#btnPrintReceipt')?.addEventListener('click', () => {
@@ -209,13 +306,13 @@ export class ReceiptModal {
     if (!timerText || !btnToggle) return;
 
     if (this.timerPaused) {
-      timerText.innerHTML = 'تم إيقاف الإعادة التلقائية — <strong>وضع التجربة نشط</strong>';
+      timerText.innerHTML = 'تم إيقاف الإعادة التلقائية مؤقتاً — <strong>خذ وقتك في التصوير</strong>';
       btnToggle.textContent = '▶️ تشغيل المؤقت';
       timerDot?.classList.add('paused');
       strip?.classList.add('is-paused');
     } else {
       timerText.innerHTML = `تجهيز الشاشة لعميل جديد تلقائياً خلال <strong>${this.remainingSeconds}</strong> ثانية`;
-      btnToggle.textContent = '⏸ إيقاف المؤقت (وضع التجربة)';
+      btnToggle.textContent = '⏸ إيقاف المؤقت';
       timerDot?.classList.remove('paused');
       strip?.classList.remove('is-paused');
     }

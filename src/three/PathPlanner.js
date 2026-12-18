@@ -1,29 +1,33 @@
 /**
- * Fathalla Market 3D Wayfinding — Orthogonal Aisle Path Planner & Optimal Stop Sorter
+ * Fathalla Market 3D Wayfinding — Multi-Floor Fastest-Path Router (A* / Dijkstra + Nearest-Neighbor + 2-Opt)
  *
- * Ensures glowing wayfinding paths strictly follow walkable supermarket corridors
- * (never clipping through gondolas or islands) while sorting shopping list items
- * into an ergonomic serpentine walking order: Entrance -> Corridor A -> B -> C -> D -> Checkout.
+ * Guarantees:
+ *   1. Strictly follows walkable orthogonal supermarket corridors on F1 and F2 (zero clipping through shelves/walls).
+ *   2. Optimizes stop visitation order using exact walkway distance matrices + Nearest-Neighbor + 2-Opt local search.
+ *   3. Multi-floor routing: Entrance (F1) -> All F1 Stops -> Nearest Vertical Connector (Escalator / Elevator)
+ *      -> All F2 Stops -> (In Cart Mode: Down Connector -> Checkout on F1 | In Route-Only Mode: ends at final stop).
  */
 
 import { STORE_CONFIG } from '../data/storeLayout.js';
 
-const CORRIDOR_X = [10.5, 3.5, -3.5, -10.5]; // A, B, C, D
+const CORRIDOR_X = [10.5, 3.5, -3.5, -10.5]; // Corridors A..D (F1) and E..H (F2)
 const CROSS_Z = [8.0, 0.0, -8.4]; // Front, Middle, Rear boulevards
 
-/**
- * Computes Manhattan/Euclidean segment distance on XZ plane.
- */
 function distXZ(a, b) {
   return Math.hypot(a.x - b.x, a.z - b.z);
 }
 
+function manhattanXZ(a, b) {
+  return Math.abs(a.x - b.x) + Math.abs(a.z - b.z);
+}
+
 /**
- * Builds an orthogonal navigation graph covering all walkways plus temporary stop nodes.
- * Supports arbitrary product walkPoints situated either along North-South corridors (x ∈ CORRIDOR_X)
- * or along the Rear Boulevard (z = -8.4).
+ * Computes the shortest orthogonal walkway path between two points on the same floor
+ * using A* over the navigable corridor grid. Never cuts diagonally across shelves.
+ *
+ * @returns {{ points: Array<{x:number, z:number}>, distance: number }}
  */
-function shortestWalkwayPath(startPt, endPt) {
+export function shortestWalkwayPath(startPt, endPt) {
   const nodes = new Map();
   const adj = new Map();
 
@@ -48,45 +52,46 @@ function shortestWalkwayPath(startPt, endPt) {
     if (!adj.get(k2).some((e) => e.to === k1)) adj.get(k2).push({ to: k1, weight: w });
   };
 
-  // 1. Collect all X stops on each cross-aisle Z, and all Z stops on each corridor X
+  // Base navigable intersections
   const xStopsOnZ = new Map(CROSS_Z.map((z) => [z, new Set(CORRIDOR_X)]));
   const zStopsOnX = new Map(CORRIDOR_X.map((x) => [x, new Set(CROSS_Z)]));
 
-  // Rear boulevard extends from X = -14.8 to +13.6 for rear wall bays
+  // Rear boulevard extends from X = -14.6 to +13.5 for rear perimeter bays
   xStopsOnZ.get(-8.4).add(13.5);
   xStopsOnZ.get(-8.4).add(-14.6);
-  // Front boulevard includes entrance and checkout projections
-  xStopsOnZ.get(8.0).add(11.0);
-  xStopsOnZ.get(8.0).add(-4.8);
+
+  // Front boulevard extends from Elevator (-13.0) across Checkouts & Escalators to Entrance (+11.0)
+  [-13.0, -4.8, 2.3, 7.0, 7.1, 11.0].forEach((x) => xStopsOnZ.get(8.0).add(x));
 
   const registerDynamicPoint = (pt) => {
     const px = Number(pt.x.toFixed(2));
     const pz = Number(pt.z.toFixed(2));
     const k = ensureNode(px, pz);
 
-    // Check if point lies directly on a North-South corridor
     let attached = false;
     for (const cx of CORRIDOR_X) {
-      if (Math.abs(px - cx) < 0.08) {
+      if (Math.abs(px - cx) < 0.08 && pz >= -8.45 && pz <= 8.05) {
         zStopsOnX.get(cx).add(pz);
-        ensureNode(cx, pz);
-        if (k !== keyOf(cx, pz)) connect(k, keyOf(cx, pz));
-        attached = true;
-      }
-    }
-    // Check if point lies directly on a Cross-Aisle (e.g., Rear Boulevard z = -8.4 or Front z = 8.0)
-    for (const cz of CROSS_Z) {
-      if (Math.abs(pz - cz) < 0.08) {
-        xStopsOnZ.get(cz).add(px);
-        ensureNode(px, cz);
-        if (k !== keyOf(px, cz)) connect(k, keyOf(px, cz));
+        const ck = ensureNode(cx, pz);
+        if (k !== ck) connect(k, ck);
         attached = true;
       }
     }
 
-    // Special landmarks (Entrance at z=10.4, Checkout at z=9.8) connect perpendicular to Front Boulevard z=8.0
+    for (const cz of CROSS_Z) {
+      if (Math.abs(pz - cz) < 0.08) {
+        // Middle cross-aisle Z=0 stays within [-10.55, +10.55] so it never enters outer wall racks
+        if (cz === 0.0 && (px < -10.55 || px > 10.55)) continue;
+        xStopsOnZ.get(cz).add(px);
+        const ck = ensureNode(px, cz);
+        if (k !== ck) connect(k, ck);
+        attached = true;
+      }
+    }
+
     if (!attached) {
       if (pz > 7.9) {
+        // Front lobby landmarks (Entrance, Checkouts, Escalator landings, Elevator)
         xStopsOnZ.get(8.0).add(px);
         const proj = ensureNode(px, 8.0);
         connect(k, proj);
@@ -95,7 +100,6 @@ function shortestWalkwayPath(startPt, endPt) {
         const proj = ensureNode(px, -8.4);
         connect(k, proj);
       } else {
-        // Snap perpendicular to nearest North-South corridor
         let nearestCX = CORRIDOR_X[0];
         for (const cx of CORRIDOR_X) {
           if (Math.abs(px - cx) < Math.abs(px - nearestCX)) nearestCX = cx;
@@ -108,7 +112,6 @@ function shortestWalkwayPath(startPt, endPt) {
     return k;
   };
 
-  // Ensure base grid intersections
   for (const cx of CORRIDOR_X) {
     for (const cz of CROSS_Z) {
       ensureNode(cx, cz);
@@ -118,52 +121,61 @@ function shortestWalkwayPath(startPt, endPt) {
   const startKey = registerDynamicPoint(startPt);
   const endKey = registerDynamicPoint(endPt);
 
-  // Connect collinear segments along each North-South corridor
+  // Connect collinear North-South corridor segments
   for (const [cx, zSet] of zStopsOnX.entries()) {
     const sortedZ = Array.from(zSet).sort((a, b) => a - b);
     for (let i = 0; i < sortedZ.length - 1; i++) {
-      const k1 = ensureNode(cx, sortedZ[i]);
-      const k2 = ensureNode(cx, sortedZ[i + 1]);
-      connect(k1, k2);
+      connect(ensureNode(cx, sortedZ[i]), ensureNode(cx, sortedZ[i + 1]));
     }
   }
 
-  // Connect collinear segments along each East-West cross-aisle
+  // Connect collinear East-West cross-aisle segments
   for (const [cz, xSet] of xStopsOnZ.entries()) {
     const sortedX = Array.from(xSet).sort((a, b) => a - b);
     for (let i = 0; i < sortedX.length - 1; i++) {
-      const k1 = ensureNode(sortedX[i], cz);
-      const k2 = ensureNode(sortedX[i + 1], cz);
-      connect(k1, k2);
+      connect(ensureNode(sortedX[i], cz), ensureNode(sortedX[i + 1], cz));
     }
   }
 
-  // Dijkstra shortest path
-  const dist = new Map();
+  // A* Shortest Path Search (Manhattan heuristic is admissible on orthogonal grid)
+  const endNode = nodes.get(endKey);
+  const gScore = new Map();
+  const fScore = new Map();
   const prev = new Map();
-  const visited = new Set();
+  const closed = new Set();
+  const open = new Set([startKey]);
 
-  for (const k of nodes.keys()) dist.set(k, Infinity);
-  dist.set(startKey, 0);
+  for (const k of nodes.keys()) {
+    gScore.set(k, Infinity);
+    fScore.set(k, Infinity);
+  }
+  gScore.set(startKey, 0);
+  fScore.set(startKey, manhattanXZ(nodes.get(startKey), endNode));
 
-  while (visited.size < nodes.size) {
+  while (open.size > 0) {
     let u = null;
-    let best = Infinity;
-    for (const [k, d] of dist.entries()) {
-      if (!visited.has(k) && d < best) {
-        best = d;
+    let bestF = Infinity;
+    for (const k of open) {
+      const f = fScore.get(k);
+      if (f < bestF) {
+        bestF = f;
         u = k;
       }
     }
-    if (!u || u === endKey) break;
-    visited.add(u);
 
+    if (!u || u === endKey) break;
+    open.delete(u);
+    closed.add(u);
+
+    const gU = gScore.get(u);
     for (const edge of adj.get(u) || []) {
-      if (visited.has(edge.to)) continue;
-      const alt = best + edge.weight;
-      if (alt < dist.get(edge.to)) {
-        dist.set(edge.to, alt);
+      if (closed.has(edge.to)) continue;
+      const tentativeG = gU + edge.weight;
+      if (tentativeG < gScore.get(edge.to)) {
         prev.set(edge.to, u);
+        gScore.set(edge.to, tentativeG);
+        fScore.set(edge.to, tentativeG + manhattanXZ(nodes.get(edge.to), endNode));
+        open.add(edge.to);
       }
     }
   }
@@ -175,25 +187,29 @@ function shortestWalkwayPath(startPt, endPt) {
     if (curr === startKey) break;
     curr = prev.get(curr);
   }
-  return path.length ? path : [nodes.get(startKey), nodes.get(endKey)];
+
+  const finalPoints = path.length >= 1 ? path : [nodes.get(startKey), nodes.get(endKey)];
+  const totalDistance = Number.isFinite(gScore.get(endKey))
+    ? gScore.get(endKey)
+    : distXZ(startPt, endPt);
+
+  return { points: finalPoints, distance: totalDistance };
 }
 
 /**
- * Simplifies collinear intermediate points and rounds sharp 90-degree corners
- * so the 3D floor path ribbon curves cleanly at aisle intersections.
+ * Rounds 90-degree corridor turns softly while keeping paths strictly inside the 3m-wide walkways.
  */
-function smoothOrthogonalPolyline(rawPoints, cornerRadius = 0.75) {
-  if (rawPoints.length <= 2) return rawPoints;
+function smoothOrthogonalPolyline(rawPoints, cornerRadius = 0.65) {
+  if (!rawPoints || rawPoints.length <= 2) return rawPoints || [];
 
-  // Deduplicate consecutive identical points
   const deduped = [rawPoints[0]];
   for (let i = 1; i < rawPoints.length; i++) {
     if (distXZ(rawPoints[i], deduped[deduped.length - 1]) > 0.04) {
       deduped.push(rawPoints[i]);
     }
   }
+  if (deduped.length <= 2) return deduped;
 
-  // Collapse strictly collinear intermediate points (unless marked as a stop)
   const simplified = [deduped[0]];
   for (let i = 1; i < deduped.length - 1; i++) {
     const a = simplified[simplified.length - 1];
@@ -207,14 +223,12 @@ function smoothOrthogonalPolyline(rawPoints, cornerRadius = 0.75) {
     const len2 = Math.hypot(v2x, v2z);
     if (len1 > 0.01 && len2 > 0.01) {
       const dot = (v1x * v2x + v1z * v2z) / (len1 * len2);
-      // Keep non-collinear corners OR 180-degree U-turns (dot < -0.9)
       if (dot > 0.998) continue;
     }
     simplified.push(b);
   }
   simplified.push(deduped[deduped.length - 1]);
 
-  // Fillet corners
   const smoothed = [simplified[0]];
   for (let i = 1; i < simplified.length - 1; i++) {
     const prev = simplified[i - 1];
@@ -223,7 +237,7 @@ function smoothOrthogonalPolyline(rawPoints, cornerRadius = 0.75) {
 
     const d1 = distXZ(prev, curr);
     const d2 = distXZ(curr, next);
-    const r = Math.min(cornerRadius, d1 * 0.38, d2 * 0.38);
+    const r = Math.min(cornerRadius, d1 * 0.36, d2 * 0.36);
 
     if (r < 0.08) {
       smoothed.push(curr);
@@ -233,7 +247,7 @@ function smoothOrthogonalPolyline(rawPoints, cornerRadius = 0.75) {
     const dir1 = { x: (prev.x - curr.x) / d1, z: (prev.z - curr.z) / d1 };
     const dir2 = { x: (next.x - curr.x) / d2, z: (next.z - curr.z) / d2 };
 
-    // Skip filleting on 180-degree turnaround at an item stop
+    // Keep crisp U-turn turnaround point at a shelf stop
     if (dir1.x * dir2.x + dir1.z * dir2.z > 0.9) {
       smoothed.push(curr);
       continue;
@@ -246,7 +260,6 @@ function smoothOrthogonalPolyline(rawPoints, cornerRadius = 0.75) {
     for (let s = 0; s <= arcSteps; s++) {
       const t = s / arcSteps;
       const omt = 1 - t;
-      // Quadratic Bezier through curr
       smoothed.push({
         x: omt * omt * pStart.x + 2 * omt * t * curr.x + t * t * pEnd.x,
         z: omt * omt * pStart.z + 2 * omt * t * curr.z + t * t * pEnd.z,
@@ -258,143 +271,511 @@ function smoothOrthogonalPolyline(rawPoints, cornerRadius = 0.75) {
 }
 
 /**
- * Orders shopping cart items into an optimal serpentine walking sequence
- * grouped cleanly by corridor (A -> B -> C -> D) and constructs the full 3D path
- * from Entrance -> All Selected Bays -> Checkout.
+ * Optimizes the visitation order of stops on a single floor from fixed `startPt`
+ * to optional fixed `endPt` (or open-ended when `endPt === null`) using:
+ *   1. Exact pairwise walkway A* distance matrix
+ *   2. Nearest-Neighbor tour initialization
+ *   3. Full 2-Opt local search refinement
  *
- * @param {Array<{ product: Object, quantity: number }>} cartEntries
+ * @returns {{ orderedStops: Array, rawPoints: Array, smoothedPoints: Array, distance: number }}
  */
-export function buildOptimalShoppingRoute(cartEntries) {
+function optimizeFloorStopSequence(stopsOnFloor, startPt, endPt = null) {
+  if (!stopsOnFloor || stopsOnFloor.length === 0) {
+    if (endPt) {
+      const direct = shortestWalkwayPath(startPt, endPt);
+      return {
+        orderedStops: [],
+        rawPoints: direct.points,
+        smoothedPoints: smoothOrthogonalPolyline(direct.points, 0.65),
+        distance: direct.distance,
+      };
+    }
+    return { orderedStops: [], rawPoints: [], smoothedPoints: [], distance: 0 };
+  }
+
+  // Index 0 = startPt, 1..K = stopsOnFloor, (K+1 = endPt if present)
+  const K = stopsOnFloor.length;
+  const hasEnd = Boolean(endPt);
+  const allPts = [startPt, ...stopsOnFloor.map((s) => s.walkPoint)];
+  if (hasEnd) allPts.push(endPt);
+  const N = allPts.length;
+  const endIdx = hasEnd ? N - 1 : -1;
+
+  // Pairwise shortest path cache
+  const distMat = Array.from({ length: N }, () => Array(N).fill(0));
+  const pathMat = Array.from({ length: N }, () => Array(N).fill(null));
+
+  for (let i = 0; i < N; i++) {
+    pathMat[i][i] = [allPts[i]];
+    for (let j = i + 1; j < N; j++) {
+      const res = shortestWalkwayPath(allPts[i], allPts[j]);
+      distMat[i][j] = res.distance;
+      distMat[j][i] = res.distance;
+      pathMat[i][j] = res.points;
+      pathMat[j][i] = [...res.points].reverse();
+    }
+  }
+
+  // 1. Nearest-Neighbor initialization over stop indices [1..K]
+  const remaining = new Set();
+  for (let i = 1; i <= K; i++) remaining.add(i);
+
+  const tour = [];
+  let curr = 0;
+  while (remaining.size > 0) {
+    let bestIdx = -1;
+    let bestCost = Infinity;
+    for (const cand of remaining) {
+      const c = distMat[curr][cand];
+      if (c < bestCost) {
+        bestCost = c;
+        bestIdx = cand;
+      }
+    }
+    tour.push(bestIdx);
+    remaining.delete(bestIdx);
+    curr = bestIdx;
+  }
+
+  const computeTourCost = (order) => {
+    let cost = 0;
+    let prev = 0;
+    for (const idx of order) {
+      cost += distMat[prev][idx];
+      prev = idx;
+    }
+    if (hasEnd) cost += distMat[prev][endIdx];
+    return cost;
+  };
+
+  // 2. 2-Opt local search refinement (guaranteed symmetric distances -> clean O(K^2) swaps)
+  if (K >= 2) {
+    let improved = true;
+    let bestCost = computeTourCost(tour);
+    while (improved) {
+      improved = false;
+      for (let i = 0; i < K - 1; i++) {
+        for (let j = i + 1; j < K; j++) {
+          const candidate = [
+            ...tour.slice(0, i),
+            ...tour.slice(i, j + 1).reverse(),
+            ...tour.slice(j + 1),
+          ];
+          const candCost = computeTourCost(candidate);
+          if (candCost + 1e-4 < bestCost) {
+            tour.splice(0, K, ...candidate);
+            bestCost = candCost;
+            improved = true;
+          }
+        }
+      }
+    }
+  }
+
+  const orderedStops = tour.map((idx) => stopsOnFloor[idx - 1]);
+
+  // Stitch exact walkway node chain
+  const chainIndices = [0, ...tour];
+  if (hasEnd) chainIndices.push(endIdx);
+
+  const rawPoints = [];
+  let totalDist = 0;
+  for (let s = 0; s < chainIndices.length - 1; s++) {
+    const u = chainIndices[s];
+    const v = chainIndices[s + 1];
+    const segPts = pathMat[u][v];
+    totalDist += distMat[u][v];
+    if (s === 0) {
+      rawPoints.push(...segPts);
+    } else {
+      rawPoints.push(...segPts.slice(1));
+    }
+  }
+
+  return {
+    orderedStops,
+    rawPoints,
+    smoothedPoints: smoothOrthogonalPolyline(rawPoints, 0.65),
+    distance: totalDist,
+  };
+}
+
+/**
+ * Groups selected items into deduplicated physical bay stops per floor.
+ */
+function buildRawBayStops(cartEntries) {
+  const byBay = new Map();
+  for (const entry of cartEntries) {
+    const p = entry.product;
+    if (!byBay.has(p.bayCode)) {
+      byBay.set(p.bayCode, {
+        bayCode: p.bayCode,
+        floor: p.floor || 'F1',
+        corridor: p.corridor,
+        corridorSector: p.corridorSector,
+        locationLabelAr: p.locationLabelAr,
+        receiptBadgeAr: p.receiptBadgeAr,
+        walkPoint: { x: p.walkPoint.x, z: p.walkPoint.z, floor: p.floor || 'F1' },
+        rackPosition: p.localCoordinates || p.coordinates,
+        worldPosition: p.coordinates,
+        items: [entry],
+      });
+    } else {
+      byBay.get(p.bayCode).items.push(entry);
+    }
+  }
+
+  // Sort items within the same bay from lower shelf level to higher shelf level
+  for (const stop of byBay.values()) {
+    stop.items.sort((a, b) => a.product.shelfLevel - b.product.shelfLevel);
+  }
+
+  return Array.from(byBay.values());
+}
+
+/**
+ * Builds the complete multi-floor fastest shopping route:
+ *   - Supports both `appMode: 'cart'` (ends at F1 Checkout, includes totals/quantities)
+ *     and `appMode: 'route'` (pure wayfinding, ends at final target stop without checkout wording).
+ *
+ * @param {Array<{ product: Object, quantity?: number }>} cartEntries
+ * @param {{ appMode?: 'cart' | 'route' }} [options]
+ */
+export function buildOptimalShoppingRoute(cartEntries, options = {}) {
+  const appMode = options.appMode === 'route' ? 'route' : 'cart';
+  const includeCheckout = appMode === 'cart';
+
   const entrancePt = {
-    x: STORE_CONFIG.landmarks.entrance.position.x,
-    z: 9.8,
+    x: STORE_CONFIG.landmarks.entrance.walkPoint.x,
+    z: STORE_CONFIG.landmarks.entrance.walkPoint.z,
   };
   const checkoutPt = {
-    x: STORE_CONFIG.landmarks.checkout.position.x,
-    z: 9.4,
+    x: STORE_CONFIG.landmarks.checkout.walkPoint.x,
+    z: 9.15,
   };
 
   if (!cartEntries || cartEntries.length === 0) {
     return {
+      appMode,
+      includeCheckout,
       orderedItems: [],
       corridorGroups: [],
       stops: [],
       polyline: [],
+      rawPolyline: [],
+      floorSegments: { F1: [], F2: [] },
+      rawFloorSegments: { F1: [], F2: [] },
+      verticalTransfers: [],
+      timelineEvents: [],
+      hasF1Stops: false,
+      hasF2Stops: false,
+      requiresF2: false,
+      spansBothFloors: false,
       totalDistanceMeters: 0,
       estimatedMinutes: 0,
+      totalItemsCount: 0,
+      estimatedTotalEGP: 0,
     };
   }
 
-  // Group items by corridor order A -> B -> C -> D
-  const corridorOrder = ['A', 'B', 'C', 'D'];
-  const byCorridor = new Map(corridorOrder.map((c) => [c, []]));
-  for (const entry of cartEntries) {
-    const c = entry.product.corridor || 'A';
-    if (!byCorridor.has(c)) byCorridor.set(c, []);
-    byCorridor.get(c).push(entry);
-  }
+  const allStops = buildRawBayStops(cartEntries);
+  const f1RawStops = allStops.filter((s) => s.floor === 'F1');
+  const f2RawStops = allStops.filter((s) => s.floor === 'F2');
 
-  const orderedItems = [];
-  let currentCursor = { ...entrancePt };
+  const hasF1Stops = f1RawStops.length > 0;
+  const hasF2Stops = f2RawStops.length > 0;
+  const requiresF2 = hasF2Stops;
+  const spansBothFloors = hasF1Stops && hasF2Stops;
 
-  for (const corridorCode of corridorOrder) {
-    const items = byCorridor.get(corridorCode) || [];
-    if (items.length === 0) continue;
+  const vc = STORE_CONFIG.verticalConnectors;
+  const upCandidates = [
+    {
+      id: 'escalatorUp',
+      type: 'escalator',
+      f1Pt: vc.escalatorUp.f1Point,
+      f2Pt: vc.escalatorUp.f2Point,
+      f1Visual: vc.escalatorUp.f1Visual,
+      f2Visual: vc.escalatorUp.f2Visual,
+      labelAr: '⬆ اصعد للدور التاني عبر السلم الكهربائي',
+      bannerAr: '⬆ اصعد للدور التاني من السلم الكهربائي',
+      shortAr: vc.escalatorUp.shortAr,
+      costMeters: vc.escalatorUp.equivalentWalkMeters,
+    },
+    {
+      id: 'elevatorUp',
+      type: 'elevator',
+      f1Pt: vc.elevator.f1Point,
+      f2Pt: vc.elevator.f2Point,
+      f1Visual: vc.elevator.shaftXZ,
+      f2Visual: vc.elevator.shaftXZ,
+      labelAr: '🛗 اصعد للدور التاني عبر المصعد الكهربائي',
+      bannerAr: '🛗 اصعد للدور التاني من المصعد الكهربائي',
+      shortAr: vc.elevator.shortAr,
+      // Slight preference for main escalator unless elevator saves >5m of walking
+      costMeters: vc.elevator.equivalentWalkMeters + 4,
+    },
+  ];
 
-    // Determine whether we are closer to the Front (+Z) or Rear (-Z) of this corridor
-    const avgFrontDist = Math.abs(currentCursor.z - 6.0);
-    const avgRearDist = Math.abs(currentCursor.z - -8.4);
-    const sweepFrontToRear = avgFrontDist <= avgRearDist;
+  const downCandidates = [
+    {
+      id: 'escalatorDown',
+      type: 'escalator',
+      f2Pt: vc.escalatorDown.f2Point,
+      f1Pt: vc.escalatorDown.f1Point,
+      f2Visual: vc.escalatorDown.f2Visual,
+      f1Visual: vc.escalatorDown.f1Visual,
+      labelAr: '⬇ انزل للدور الأرضي عبر السلم الكهربائي نحو الكاشير',
+      bannerAr: '⬇ النزول للدور الأرضي عبر السلم الكهربائي إلى الكاشير',
+      shortAr: vc.escalatorDown.shortAr,
+      costMeters: vc.escalatorDown.equivalentWalkMeters,
+    },
+    {
+      id: 'elevatorDown',
+      type: 'elevator',
+      f2Pt: vc.elevator.f2Point,
+      f1Pt: vc.elevator.f1Point,
+      f2Visual: vc.elevator.shaftXZ,
+      f1Visual: vc.elevator.shaftXZ,
+      labelAr: '🛗 انزل للدور الأرضي عبر المصعد نحو الكاشير',
+      bannerAr: '🛗 النزول للدور الأرضي عبر المصعد إلى الكاشير',
+      shortAr: vc.elevator.shortAr,
+      costMeters: vc.elevator.equivalentWalkMeters + 4,
+    },
+  ];
 
-    items.sort((a, b) => {
-      const za = a.product.walkPoint.z;
-      const zb = b.product.walkPoint.z;
-      if (Math.abs(za - zb) > 0.2) {
-        return sweepFrontToRear ? zb - za : za - zb;
+  let finalOrderedStops = [];
+  const floorSegments = { F1: [], F2: [] };
+  const rawFloorSegments = { F1: [], F2: [] };
+  const verticalTransfers = [];
+  let totalVirtualMeters = 0;
+
+  if (!requiresF2) {
+    // -------- SINGLE-FLOOR (F1 ONLY) --------
+    const f1Plan = optimizeFloorStopSequence(
+      f1RawStops,
+      entrancePt,
+      includeCheckout ? checkoutPt : null
+    );
+    finalOrderedStops = f1Plan.orderedStops;
+    totalVirtualMeters = f1Plan.distance;
+
+    if (f1Plan.smoothedPoints.length >= 2) {
+      floorSegments.F1.push({ phase: 'f1-main', points: f1Plan.smoothedPoints });
+      rawFloorSegments.F1.push({ phase: 'f1-main', points: f1Plan.rawPoints });
+    }
+  } else {
+    // -------- MULTI-FLOOR (F1 -> Vertical Up -> F2 [-> Vertical Down -> F1 Checkout]) --------
+    let bestPlan = null;
+
+    for (const upConn of upCandidates) {
+      const f1Leg = optimizeFloorStopSequence(f1RawStops, entrancePt, upConn.f1Pt);
+
+      if (includeCheckout) {
+        for (const downConn of downCandidates) {
+          const f2Leg = optimizeFloorStopSequence(f2RawStops, upConn.f2Pt, downConn.f2Pt);
+          const f1ReturnLeg = optimizeFloorStopSequence([], downConn.f1Pt, checkoutPt);
+          const totalCost =
+            f1Leg.distance +
+            upConn.costMeters +
+            f2Leg.distance +
+            downConn.costMeters +
+            f1ReturnLeg.distance;
+
+          if (!bestPlan || totalCost < bestPlan.totalCost) {
+            bestPlan = { upConn, downConn, f1Leg, f2Leg, f1ReturnLeg, totalCost };
+          }
+        }
+      } else {
+        const f2Leg = optimizeFloorStopSequence(f2RawStops, upConn.f2Pt, null);
+        const totalCost = f1Leg.distance + upConn.costMeters + f2Leg.distance;
+        if (!bestPlan || totalCost < bestPlan.totalCost) {
+          bestPlan = { upConn, downConn: null, f1Leg, f2Leg, f1ReturnLeg: null, totalCost };
+        }
       }
-      // Secondary tie-breaker along X (for rear perimeter wall bays)
-      return sweepFrontToRear
-        ? b.product.walkPoint.x - a.product.walkPoint.x
-        : a.product.walkPoint.x - b.product.walkPoint.x;
+    }
+
+    finalOrderedStops = [...bestPlan.f1Leg.orderedStops, ...bestPlan.f2Leg.orderedStops];
+    totalVirtualMeters =
+      bestPlan.f1Leg.distance +
+      bestPlan.f2Leg.distance +
+      (bestPlan.f1ReturnLeg ? bestPlan.f1ReturnLeg.distance : 0) +
+      8; // physical escalator incline meters
+
+    if (bestPlan.f1Leg.smoothedPoints.length >= 2) {
+      floorSegments.F1.push({ phase: 'f1-outbound', points: bestPlan.f1Leg.smoothedPoints });
+      rawFloorSegments.F1.push({ phase: 'f1-outbound', points: bestPlan.f1Leg.rawPoints });
+    }
+    if (bestPlan.f2Leg.smoothedPoints.length >= 2) {
+      floorSegments.F2.push({ phase: 'f2-main', points: bestPlan.f2Leg.smoothedPoints });
+      rawFloorSegments.F2.push({ phase: 'f2-main', points: bestPlan.f2Leg.rawPoints });
+    }
+    if (bestPlan.f1ReturnLeg && bestPlan.f1ReturnLeg.smoothedPoints.length >= 2) {
+      floorSegments.F1.push({ phase: 'f1-checkout', points: bestPlan.f1ReturnLeg.smoothedPoints });
+      rawFloorSegments.F1.push({ phase: 'f1-checkout', points: bestPlan.f1ReturnLeg.rawPoints });
+    }
+
+    verticalTransfers.push({
+      id: bestPlan.upConn.id,
+      direction: 'up',
+      connectorType: bestPlan.upConn.type,
+      fromFloor: 'F1',
+      toFloor: 'F2',
+      fromPt: bestPlan.upConn.f1Pt,
+      toPt: bestPlan.upConn.f2Pt,
+      visualFromXZ: bestPlan.upConn.f1Visual,
+      visualToXZ: bestPlan.upConn.f2Visual,
+      afterStopNumber: bestPlan.f1Leg.orderedStops.length, // 0 if going straight up from Entrance
+      labelAr: bestPlan.upConn.labelAr,
+      bannerAr: bestPlan.upConn.bannerAr,
+      shortAr: bestPlan.upConn.shortAr,
     });
 
-    for (const entry of items) {
-      orderedItems.push(entry);
-      currentCursor = { ...entry.product.walkPoint };
-    }
-  }
-
-  // Deduplicate physical bay stops (multiple items in the same bay share one walking stop number!)
-  const stops = [];
-  const bayStopIndex = new Map();
-
-  orderedItems.forEach((entry) => {
-    const bCode = entry.product.bayCode;
-    if (!bayStopIndex.has(bCode)) {
-      const stopNumber = stops.length + 1;
-      const stopObj = {
-        stopNumber,
-        bayCode: bCode,
-        corridor: entry.product.corridor,
-        corridorSector: entry.product.corridorSector,
-        locationLabelAr: entry.product.locationLabelAr,
-        receiptBadgeAr: entry.product.receiptBadgeAr,
-        walkPoint: entry.product.walkPoint,
-        rackPosition: entry.product.coordinates,
-        items: [entry],
-      };
-      stops.push(stopObj);
-      bayStopIndex.set(bCode, stopObj);
-    } else {
-      bayStopIndex.get(bCode).items.push(entry);
-    }
-    entry.stopNumber = bayStopIndex.get(bCode).stopNumber;
-  });
-
-  // Build corridor groups for the Location Receipt ("فاتورة المواقع")
-  const corridorGroups = [];
-  for (const corridorCode of corridorOrder) {
-    const groupEntries = orderedItems.filter((e) => e.product.corridor === corridorCode);
-    if (groupEntries.length > 0) {
-      const meta = STORE_CONFIG.corridors[corridorCode];
-      corridorGroups.push({
-        corridor: corridorCode,
-        nameAr: meta.nameAr,
-        subtitleAr: meta.subtitleAr,
-        color: meta.color,
-        entries: groupEntries,
+    if (bestPlan.downConn) {
+      verticalTransfers.push({
+        id: bestPlan.downConn.id,
+        direction: 'down',
+        connectorType: bestPlan.downConn.type,
+        fromFloor: 'F2',
+        toFloor: 'F1',
+        fromPt: bestPlan.downConn.f2Pt,
+        toPt: bestPlan.downConn.f1Pt,
+        visualFromXZ: bestPlan.downConn.f2Visual,
+        visualToXZ: bestPlan.downConn.f1Visual,
+        afterStopNumber: finalOrderedStops.length,
+        labelAr: bestPlan.downConn.labelAr,
+        bannerAr: bestPlan.downConn.bannerAr,
+        shortAr: bestPlan.downConn.shortAr,
       });
     }
   }
 
-  // Stitch shortest orthogonal walkway paths: Entrance -> Stop 1 -> Stop 2 ... -> Checkout
-  const waypoints = [entrancePt, ...stops.map((s) => s.walkPoint), checkoutPt];
-  const rawChain = [];
-  for (let i = 0; i < waypoints.length - 1; i++) {
-    const seg = shortestWalkwayPath(waypoints[i], waypoints[i + 1]);
-    if (i === 0) {
-      rawChain.push(...seg);
-    } else {
-      rawChain.push(...seg.slice(1));
+  // Assign sequential stop numbers 1..K and build orderedItems + timelineEvents
+  const orderedItems = [];
+  const timelineEvents = [
+    {
+      type: 'start',
+      floor: 'F1',
+      labelAr: 'البداية: المدخل الرئيسي (الدور الأرضي F1)',
+      sublabelAr: 'اتبع المسار المضيء بالترتيب',
+      point: entrancePt,
+    },
+  ];
+
+  const upTransfer = verticalTransfers.find((t) => t.direction === 'up');
+  const downTransfer = verticalTransfers.find((t) => t.direction === 'down');
+
+  if (upTransfer && upTransfer.afterStopNumber === 0) {
+    timelineEvents.push({ type: 'transfer', transfer: upTransfer });
+  }
+
+  finalOrderedStops.forEach((stop, idx) => {
+    const stopNumber = idx + 1;
+    stop.stopNumber = stopNumber;
+
+    stop.items.forEach((entry) => {
+      const qty = Math.max(1, Number(entry.quantity) || 1);
+      const enriched = {
+        ...entry,
+        quantity: qty,
+        stopNumber,
+        lineTotalEGP: qty * (entry.product.priceEGP || 0),
+      };
+      orderedItems.push(enriched);
+      timelineEvents.push({
+        type: 'item',
+        stopNumber,
+        floor: stop.floor,
+        entry: enriched,
+        product: enriched.product,
+      });
+    });
+
+    if (upTransfer && upTransfer.afterStopNumber === stopNumber) {
+      timelineEvents.push({ type: 'transfer', transfer: upTransfer });
+    }
+  });
+
+  if (downTransfer) {
+    timelineEvents.push({ type: 'transfer', transfer: downTransfer });
+  }
+
+  if (includeCheckout) {
+    timelineEvents.push({
+      type: 'finish',
+      isCheckout: true,
+      floor: 'F1',
+      labelAr: 'النهاية: منطقة الكاشير والمحاسبة (الدور الأرضي F1)',
+      sublabelAr: 'المسار ينتهي مباشرة عند الكاشير',
+      point: checkoutPt,
+    });
+  } else if (finalOrderedStops.length > 0) {
+    const lastStop = finalOrderedStops[finalOrderedStops.length - 1];
+    timelineEvents.push({
+      type: 'finish',
+      isCheckout: false,
+      floor: lastStop.floor,
+      labelAr: `اكتمال المسار عند المحطة رقم ${lastStop.stopNumber} (${lastStop.floor})`,
+      sublabelAr:
+        lastStop.floor === 'F2'
+          ? 'يمكنك النزول للدور الأرضي عبر السلم الكهربائي أو المصعد وقتما تشاء'
+          : 'وصلت لآخر نقطة محددة في مسارك بأقصر طريق',
+      point: lastStop.walkPoint,
+    });
+  }
+
+  // Group visited corridors in actual walking appearance order
+  const seenCorridors = [];
+  for (const entry of orderedItems) {
+    if (!seenCorridors.includes(entry.product.corridor)) {
+      seenCorridors.push(entry.product.corridor);
     }
   }
+  const corridorGroups = seenCorridors.map((code) => {
+    const meta = STORE_CONFIG.corridors[code];
+    return {
+      corridor: code,
+      floor: meta.floor,
+      nameAr: `${meta.nameAr} (${meta.floor})`,
+      shortNameAr: meta.nameAr,
+      subtitleAr: meta.subtitleAr,
+      color: meta.color,
+      entries: orderedItems.filter((e) => e.product.corridor === code),
+    };
+  });
 
-  const polyline = smoothOrthogonalPolyline(rawChain, 0.7);
+  const totalItemsCount = orderedItems.reduce((sum, e) => sum + e.quantity, 0);
+  const estimatedTotalEGP = orderedItems.reduce((sum, e) => sum + e.lineTotalEGP, 0);
 
-  let totalDist = 0;
-  for (let i = 1; i < polyline.length; i++) {
-    totalDist += distXZ(polyline[i - 1], polyline[i]);
-  }
-  // Scale virtual meters to real hypermarket aisle distance (~2.4x display scale)
-  const realWalkMeters = Math.round(totalDist * 2.2);
-  const estimatedMinutes = Math.max(2, Math.ceil(realWalkMeters / 45 + orderedItems.length * 0.45));
+  // Scale virtual 36m×28m model distance to real hypermarket meters (~2.2x)
+  const realWalkMeters = Math.max(12, Math.round(totalVirtualMeters * 2.2));
+  const estimatedMinutes = Math.max(
+    1,
+    Math.ceil(realWalkMeters / 48 + finalOrderedStops.length * 0.4 + (requiresF2 ? 0.6 : 0))
+  );
+
+  // Primary F1 polyline kept for backward compatibility
+  const primaryPolyline = floorSegments.F1[0]?.points || floorSegments.F2[0]?.points || [];
+  const primaryRawPolyline = rawFloorSegments.F1[0]?.points || rawFloorSegments.F2[0]?.points || [];
 
   return {
+    appMode,
+    includeCheckout,
     orderedItems,
     corridorGroups,
-    stops,
-    polyline,
+    stops: finalOrderedStops,
+    polyline: primaryPolyline,
+    rawPolyline: primaryRawPolyline,
+    floorSegments,
+    rawFloorSegments,
+    verticalTransfers,
+    timelineEvents,
+    hasF1Stops,
+    hasF2Stops,
+    requiresF2,
+    spansBothFloors,
     totalDistanceMeters: realWalkMeters,
     estimatedMinutes,
+    totalItemsCount,
+    estimatedTotalEGP,
   };
 }

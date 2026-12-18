@@ -1,66 +1,126 @@
 /**
- * Fathalla Market 3D Supermarket Scene (Three.js ES Module)
+ * Fathalla Market 3D Two-Floor Hypermarket Scene (Three.js ES Module)
  *
- * Features:
- *   - Crisp daylight retail illumination with soft shadows & ACES tone mapping
- *   - Deterministic 64-bay 3D store (Produce islands, Bakery, Butcher deli, Dairy glass fridges,
- *     Numbered Gondola Aisles A..D, Entrance gate + "You Are Here" kiosk, 5 Checkout lanes)
- *   - Color-coded 3D shelf highlighting & exact (x, y, z) product shelf beacons
- *   - Animated glowing floor path with directional chevrons & numbered stop medallions
- *   - Smooth eased camera fly-to presets & per-shelf angled inspection
- *   - Synchronized HTML floating 3D labels + optional GLTFLoader custom floor plan import
+ * Upgraded Features:
+ *   1. Realistic 4-Tier 3D Retail Shelving Units (steel uprights, slatted back panels, header canopies,
+ *      4 distinct shelf levels with front price rails) + 2,500+ low-poly 3D products rendered via
+ *      high-performance InstancedMesh pools (locked 60fps).
+ *   2. Exact Shelf-Level & Slot Highlighting (glowing shelf-level strip + 3D slot wireframe frame +
+ *      exact-height product beacon & floating pin).
+ *   3. Full Two-Floor Hypermarket:
+ *      - Floor 1 (الدور الأرضي - F1): Produce, Bakery, Beverages, Pantry, Meats, Dairy Fridges, Detergents, Entrance & 5 Checkouts.
+ *      - Floor 2 (الدور التاني - F2): Electronics/Appliances, Kitchenware, Apparel/Textiles, Toys/Stationery & Bulk Family Packs,
+ *        with architectural Atrium Escalator Well cutout & safety glass railings.
+ *      - Vertical Connectors: 3D Dual Escalators (صعود ⬆ / نزول ⬇) & Glass Elevator (مصعد 🛗) + 3D vertical route ribbons.
+ *      - Floor View Modes: 'F1', 'F2', and 'BOTH' (exploded dual-floor cutaway view).
+ *   4. Live Light / Dark Mode Theme Synchronization (background, fog, retail lighting, floor/wall/rack materials, boosted route glow).
  */
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { STORE_CONFIG, BAY_REGISTRY } from '../data/storeLayout.js';
+import {
+  STORE_CONFIG,
+  BAY_REGISTRY,
+  getBayShelfDeckHeights,
+} from '../data/storeLayout.js';
 
 export class StoreScene {
   /**
    * @param {Object} opts
    * @param {HTMLElement} opts.container - DOM element hosting WebGL canvas
    * @param {HTMLElement} opts.overlayContainer - DOM element hosting projected 3D HTML labels
-   * @param {Function} [opts.onBaySelect] - callback(bayCode) when user clicks/taps a 3D rack
+   * @param {Function} [opts.onBaySelect] - callback(bayCode, shelfLevel) when user taps a 3D rack
+   * @param {Function} [opts.onFloorChange] - callback(floorView) when scene auto-switches floor view
+   * @param {'light'|'dark'} [opts.initialTheme]
    */
-  constructor({ container, overlayContainer, onBaySelect }) {
+  constructor({
+    container,
+    overlayContainer,
+    onBaySelect,
+    onFloorChange,
+    initialTheme = 'light',
+  }) {
     this.container = container;
     this.overlayContainer = overlayContainer;
     this.onBaySelect = onBaySelect || (() => {});
+    this.onFloorChange = onFloorChange || (() => {});
 
-    this.bayGroups = new Map(); // bayCode -> { group, highlightMesh, bodyMeshes, bay }
-    this.productMarkersGroup = new THREE.Group();
-    this.routeGroup = new THREE.Group();
+    this.theme = initialTheme === 'dark' ? 'dark' : 'light';
+    this.floorView = 'F1'; // 'F1' | 'F2' | 'BOTH'
+
+    this.bayGroups = new Map(); // bayCode -> { bay, floor, group, floorPad, deckHeights }
+    this.floorGroups = {
+      F1: new THREE.Group(),
+      F2: new THREE.Group(),
+    };
+    this.floorMarkersGroups = {
+      F1: new THREE.Group(),
+      F2: new THREE.Group(),
+    };
+    this.floorRouteGroups = {
+      F1: new THREE.Group(),
+      F2: new THREE.Group(),
+    };
+    this.verticalConnectorsGroup = new THREE.Group();
+    this.verticalRouteGroup = new THREE.Group();
     this.customModelGroup = new THREE.Group();
 
-    this.projectedLabels = []; // { el, worldPos, priority, type }
-    this.activeRouteTexture = null;
+    this.projectedLabels = [];
+    this.activeRouteTextures = [];
     this.focusedProduct = null;
+    this.panelHoveredProduct = null;
     this.hoveredBayCode = null;
-    this.selectedCartMap = new Map(); // productId -> { product, quantity, stopNumber }
+    this.hoveredShelfLevel = null;
+    this.selectedCartMap = new Map();
     this.routeActive = false;
+    this.lastRouteData = null;
 
-    // Smooth camera tween state
+    // Smooth camera & floor elevation tween state
     this.cameraTween = null;
+    this.targetF2Y = STORE_CONFIG.floors.F2.baseY;
+    this.currentF2Y = STORE_CONFIG.floors.F2.baseY;
+    this._lastBuiltConnectorHeight = -1;
+
     this.clock = new THREE.Clock();
     this.disposed = false;
 
-    // Pointer / Raycaster state
+    // Raycasting
     this.raycaster = new THREE.Raycaster();
     this.pointerNDC = new THREE.Vector2();
     this.interactiveMeshes = [];
     this.pointerDownPos = { x: 0, y: 0 };
 
-    this._initEngine();
-    this._buildLighting();
-    this._buildFloorAndShell();
-    this._buildEntranceAndCheckouts();
-    this._buildAllDeterministicBays();
-    this._buildCorridorHangingSigns();
+    // Shared themeable materials registry
+    this.themeMaterials = {};
+    this.lights = {};
+    this.animatedPins = [];
 
-    this.scene.add(this.customModelGroup);
-    this.scene.add(this.productMarkersGroup);
-    this.scene.add(this.routeGroup);
+    this._initEngine();
+    this._initSharedMaterials();
+    this._buildLighting();
+
+    // Build Floor 1 & Floor 2 shells, landmarks, 128 multi-tier racks, and instanced 3D products
+    this._buildFloor1ShellAndLandmarks();
+    this._buildFloor2ShellAndAtrium();
+    this._buildAllDeterministicBaysAndInstancedStock();
+    this._buildCorridorHangingSigns();
+    this._rebuildVerticalConnectors(this.currentF2Y);
+
+    this.floorGroups.F1.add(this.floorMarkersGroups.F1, this.floorRouteGroups.F1);
+    this.floorGroups.F2.add(this.floorMarkersGroups.F2, this.floorRouteGroups.F2);
+    this.floorGroups.F2.position.y = this.currentF2Y;
+
+    this.scene.add(
+      this.floorGroups.F1,
+      this.floorGroups.F2,
+      this.verticalConnectorsGroup,
+      this.verticalRouteGroup,
+      this.customModelGroup
+    );
+
+    this.setTheme(this.theme);
+    this.setFloorView('F1', { flyCamera: false });
 
     if (STORE_CONFIG.customFloorPlanGLB?.enabled && STORE_CONFIG.customFloorPlanGLB?.url) {
       this.loadCustomGLB(STORE_CONFIG.customFloorPlanGLB.url, STORE_CONFIG.customFloorPlanGLB);
@@ -70,15 +130,23 @@ export class StoreScene {
     this._animate();
   }
 
+  /**
+   * Returns current world Y base elevation for 'F1' or 'F2'.
+   */
+  getFloorElevation(floorId) {
+    if (floorId === 'F2') return this.targetF2Y;
+    return 0;
+  }
+
   _initEngine() {
     const width = this.container.clientWidth || 800;
     const height = this.container.clientHeight || 600;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xeef3f8);
-    this.scene.fog = new THREE.Fog(0xeef3f8, 48, 82);
+    this.scene.fog = new THREE.Fog(0xeef3f8, 52, 96);
 
-    this.camera = new THREE.PerspectiveCamera(42, width / height, 0.25, 130);
+    this.camera = new THREE.PerspectiveCamera(42, width / height, 0.25, 160);
     const initPreset = STORE_CONFIG.cameraPresets.reset;
     this.camera.position.set(initPreset.position.x, initPreset.position.y, initPreset.position.z);
 
@@ -98,10 +166,10 @@ export class StoreScene {
     this.controls.target.set(initPreset.target.x, initPreset.target.y, initPreset.target.z);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.07;
-    this.controls.maxPolarAngle = Math.PI * 0.465; // Prevent going underneath floor
-    this.controls.minPolarAngle = 0.16;
-    this.controls.minDistance = 5.5;
-    this.controls.maxDistance = 44;
+    this.controls.maxPolarAngle = Math.PI * 0.47;
+    this.controls.minPolarAngle = 0.14;
+    this.controls.minDistance = 4.8;
+    this.controls.maxDistance = 56;
     this.controls.panSpeed = 0.9;
     this.controls.rotateSpeed = 0.75;
     this.controls.zoomSpeed = 0.95;
@@ -112,44 +180,213 @@ export class StoreScene {
     this.controls.update();
   }
 
+  _initSharedMaterials() {
+    this.floorTexLight = this._createTiledFloorTexture(false);
+    this.floorTexDark = this._createTiledFloorTexture(true);
+
+    this.themeMaterials = {
+      podium: new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.82 }),
+      floorF1: new THREE.MeshStandardMaterial({
+        map: this.floorTexLight,
+        roughness: 0.55,
+        metalness: 0.04,
+      }),
+      floorF2: new THREE.MeshStandardMaterial({
+        map: this.floorTexLight,
+        roughness: 0.52,
+        metalness: 0.06,
+        transparent: true,
+        opacity: 1.0,
+      }),
+      slabUndersideF2: new THREE.MeshStandardMaterial({
+        color: 0xe2e8f0,
+        roughness: 0.75,
+        transparent: true,
+        opacity: 1.0,
+      }),
+      wall: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.75 }),
+      wallF2: new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        roughness: 0.75,
+        transparent: true,
+        opacity: 1.0,
+      }),
+      metalFrame: new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        roughness: 0.45,
+        metalness: 0.35,
+      }),
+      backPanel: new THREE.MeshStandardMaterial({
+        color: 0xe2e8f0,
+        roughness: 0.6,
+        metalness: 0.12,
+      }),
+      shelfDeck: new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        roughness: 0.42,
+        metalness: 0.08,
+      }),
+      priceRail: new THREE.MeshStandardMaterial({
+        color: 0x94a3b8,
+        roughness: 0.4,
+      }),
+      woodDark: new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.68 }),
+      woodLight: new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.62 }),
+      chillerBody: new THREE.MeshStandardMaterial({ color: 0xe0f2fe, roughness: 0.35 }),
+      chillerGlow: new THREE.MeshBasicMaterial({ color: 0xf0f9ff }),
+      butcherBody: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 }),
+      trimOrange: new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.4 }),
+      trimNavy: new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 }),
+      glassCurtain: new THREE.MeshStandardMaterial({
+        color: 0x93c5fd,
+        transparent: true,
+        opacity: 0.32,
+        roughness: 0.12,
+        metalness: 0.15,
+      }),
+    };
+  }
+
   _buildLighting() {
-    // Crisp daylight retail skylight illumination
-    const hemi = new THREE.HemisphereLight(0xffffff, 0xdbe3ec, 1.25);
-    hemi.position.set(0, 25, 0);
-    this.scene.add(hemi);
+    this.lights.hemi = new THREE.HemisphereLight(0xffffff, 0xdbe3ec, 1.25);
+    this.lights.hemi.position.set(0, 32, 0);
+    this.scene.add(this.lights.hemi);
 
-    const sun = new THREE.DirectionalLight(0xfffdf8, 1.45);
-    sun.position.set(14, 26, 16);
-    sun.castShadow = true;
-    sun.shadow.mapSize.width = 2048;
-    sun.shadow.mapSize.height = 2048;
-    sun.shadow.camera.near = 4;
-    sun.shadow.camera.far = 65;
-    sun.shadow.camera.left = -22;
-    sun.shadow.camera.right = 22;
-    sun.shadow.camera.top = 18;
-    sun.shadow.camera.bottom = -18;
-    sun.shadow.bias = -0.0005;
-    this.scene.add(sun);
+    this.lights.sun = new THREE.DirectionalLight(0xfffdf8, 1.45);
+    this.lights.sun.position.set(16, 34, 18);
+    this.lights.sun.castShadow = true;
+    this.lights.sun.shadow.mapSize.width = 2048;
+    this.lights.sun.shadow.mapSize.height = 2048;
+    this.lights.sun.shadow.camera.near = 4;
+    this.lights.sun.shadow.camera.far = 85;
+    this.lights.sun.shadow.camera.left = -23;
+    this.lights.sun.shadow.camera.right = 23;
+    this.lights.sun.shadow.camera.top = 22;
+    this.lights.sun.shadow.camera.bottom = -20;
+    this.lights.sun.shadow.bias = -0.0005;
+    this.scene.add(this.lights.sun);
 
-    const coolFill = new THREE.DirectionalLight(0xe0f2fe, 0.55);
-    coolFill.position.set(-16, 18, -10);
-    this.scene.add(coolFill);
+    this.lights.coolFill = new THREE.DirectionalLight(0xe0f2fe, 0.55);
+    this.lights.coolFill.position.set(-18, 24, -12);
+    this.scene.add(this.lights.coolFill);
 
-    // Warm retail spotlight glow over Bakery & Produce (East)
-    const bakeryWarm = new THREE.PointLight(0xfde68a, 0.8, 16);
-    bakeryWarm.position.set(12.5, 3.8, -3.5);
-    this.scene.add(bakeryWarm);
+    this.lights.bakeryWarm = new THREE.PointLight(0xfde68a, 0.85, 16);
+    this.lights.bakeryWarm.position.set(12.5, 3.6, -3.5);
+    this.floorGroups.F1.add(this.lights.bakeryWarm);
 
-    // Cool chiller glow along Rear Dairy Fridge Wall
-    const dairyCool = new THREE.PointLight(0xbae6fd, 0.9, 16);
-    dairyCool.position.set(-4.5, 3.4, -9.5);
-    this.scene.add(dairyCool);
+    this.lights.dairyCool = new THREE.PointLight(0xbae6fd, 0.95, 16);
+    this.lights.dairyCool.position.set(-4.5, 3.3, -9.5);
+    this.floorGroups.F1.add(this.lights.dairyCool);
+
+    this.lights.f2Showroom = new THREE.PointLight(0xbfdbfe, 0.9, 20);
+    this.lights.f2Showroom.position.set(6.0, 3.5, 1.0);
+    this.floorGroups.F2.add(this.lights.f2Showroom);
   }
 
   /**
-   * Utility: Creates a crisp high-DPI CanvasTexture for Arabic & bilingual 3D signage.
+   * Live Light / Dark Mode Theme Switcher (0ms material & lighting update, zero geometry rebuild).
    */
+  setTheme(mode) {
+    this.theme = mode === 'dark' ? 'dark' : 'light';
+    const isDark = this.theme === 'dark';
+
+    const bgHex = isDark ? 0x0b1120 : 0xeef3f8;
+    this.scene.background.setHex(bgHex);
+    this.scene.fog.color.setHex(bgHex);
+    this.renderer.toneMappingExposure = isDark ? 1.18 : 1.06;
+
+    // Update Lights
+    this.lights.hemi.color.setHex(isDark ? 0x93c5fd : 0xffffff);
+    this.lights.hemi.groundColor.setHex(isDark ? 0x0f172a : 0xdbe3ec);
+    this.lights.hemi.intensity = isDark ? 0.72 : 1.25;
+
+    this.lights.sun.color.setHex(isDark ? 0xe2e8f0 : 0xfffdf8);
+    this.lights.sun.intensity = isDark ? 0.95 : 1.45;
+    this.lights.coolFill.intensity = isDark ? 0.45 : 0.55;
+    this.lights.bakeryWarm.intensity = isDark ? 1.35 : 0.85;
+    this.lights.dairyCool.intensity = isDark ? 1.45 : 0.95;
+    this.lights.f2Showroom.intensity = isDark ? 1.3 : 0.9;
+
+    // Update Surface & Rack Materials
+    const m = this.themeMaterials;
+    m.podium.color.setHex(isDark ? 0x111827 : 0xcbd5e1);
+    m.floorF1.map = isDark ? this.floorTexDark : this.floorTexLight;
+    m.floorF1.needsUpdate = true;
+    m.floorF2.map = isDark ? this.floorTexDark : this.floorTexLight;
+    m.floorF2.needsUpdate = true;
+    m.slabUndersideF2.color.setHex(isDark ? 0x1e293b : 0xe2e8f0);
+
+    m.wall.color.setHex(isDark ? 0x1e293b : 0xf8fafc);
+    m.wallF2.color.setHex(isDark ? 0x1e293b : 0xf8fafc);
+    m.metalFrame.color.setHex(isDark ? 0x475569 : 0x334155);
+    m.backPanel.color.setHex(isDark ? 0x1e293b : 0xe2e8f0);
+    m.shelfDeck.color.setHex(isDark ? 0x334155 : 0xf8fafc);
+    m.priceRail.color.setHex(isDark ? 0x64748b : 0x94a3b8);
+    m.chillerBody.color.setHex(isDark ? 0x0f2942 : 0xe0f2fe);
+    m.chillerGlow.color.setHex(isDark ? 0x38bdf8 : 0xf0f9ff);
+    m.butcherBody.color.setHex(isDark ? 0x1e293b : 0xf8fafc);
+    m.glassCurtain.color.setHex(isDark ? 0x38bdf8 : 0x93c5fd);
+    m.glassCurtain.opacity = isDark ? 0.24 : 0.32;
+
+    // Refresh active highlights & route glow intensity for Dark/Light contrast
+    this.updateSelectedItems(Array.from(this.selectedCartMap.values()));
+    if (this.routeActive && this.lastRouteData) {
+      this.drawWayfindingRoute(this.lastRouteData);
+    }
+  }
+
+  /**
+   * Switches between 'F1' (Ground Floor), 'F2' (Second Floor), and 'BOTH' (Dual-Floor Exploded Cutaway).
+   */
+  setFloorView(mode, { flyCamera = true } = {}) {
+    const valid = ['F1', 'F2', 'BOTH'].includes(mode) ? mode : 'F1';
+    this.floorView = valid;
+
+    if (valid === 'F1') {
+      this.floorGroups.F1.visible = true;
+      this.floorGroups.F2.visible = false;
+      this.targetF2Y = STORE_CONFIG.floors.F2.baseY;
+      this.themeMaterials.floorF2.opacity = 1.0;
+      this.themeMaterials.slabUndersideF2.opacity = 1.0;
+      this.themeMaterials.wallF2.opacity = 1.0;
+    } else if (valid === 'F2') {
+      // Keep F1 shell subtly visible below for realistic 2-story grounding while showing F2 solid at Y=4.8
+      this.floorGroups.F1.visible = true;
+      this.floorGroups.F2.visible = true;
+      this.targetF2Y = STORE_CONFIG.floors.F2.baseY;
+      this.themeMaterials.floorF2.opacity = 0.97;
+      this.themeMaterials.slabUndersideF2.opacity = 0.95;
+      this.themeMaterials.wallF2.opacity = 1.0;
+    } else {
+      // 'BOTH': Exploded Dual-Floor View (F2 floats to Y=9.2 with semi-transparent cutaway floor slab!)
+      this.floorGroups.F1.visible = true;
+      this.floorGroups.F2.visible = true;
+      this.targetF2Y = STORE_CONFIG.floors.F2.explodedY;
+      this.themeMaterials.floorF2.opacity = 0.56;
+      this.themeMaterials.slabUndersideF2.opacity = 0.25;
+      this.themeMaterials.wallF2.opacity = 0.55;
+    }
+
+    // Update raycastable interactive hitboxes so hidden floors cannot intercept taps
+    this._syncInteractiveHitboxes();
+    this._rebuildHTMLOverlays();
+
+    if (flyCamera) {
+      if (valid === 'F1') this.flyToPreset('overview');
+      else if (valid === 'F2') this.flyToPreset('overviewF2');
+      else this.flyToPreset('overviewBoth');
+    }
+  }
+
+  _syncInteractiveHitboxes() {
+    this.interactiveMeshes = [];
+    for (const bayData of this.bayGroups.values()) {
+      if (this.floorView === 'F1' && bayData.floor !== 'F1') continue;
+      if (this.floorView === 'F2' && bayData.floor !== 'F2') continue;
+      if (bayData.hitbox) this.interactiveMeshes.push(bayData.hitbox);
+    }
+  }
+
   _createSignTexture({
     width = 512,
     height = 160,
@@ -166,19 +403,16 @@ export class StoreScene {
     canvas.height = height;
     const ctx = canvas.getContext('2d');
 
-    // Rounded background
     ctx.fillStyle = bg;
     ctx.beginPath();
     ctx.roundRect(4, 4, width - 8, height - 8, borderRadius);
     ctx.fill();
 
-    // Top/Side accent bar
     ctx.fillStyle = accent;
     ctx.beginPath();
     ctx.roundRect(4, 4, width - 8, 16, [borderRadius, borderRadius, 0, 0]);
     ctx.fill();
 
-    // Optional code badge on left/right
     let textCenterX = width / 2;
     if (badgeText) {
       const bw = Math.min(136, width * 0.28);
@@ -188,7 +422,7 @@ export class StoreScene {
       ctx.fill();
 
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '800 44px "Cairo", "Segoe UI", sans-serif';
+      ctx.font = '800 42px "Cairo", "Segoe UI", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(badgeText, width - bw / 2 - 18, 30 + (height - 48) / 2);
@@ -199,13 +433,13 @@ export class StoreScene {
     ctx.fillStyle = textColor;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `800 ${subtitleAr ? 36 : 44}px "Cairo", "Tajawal", sans-serif`;
+    ctx.font = `800 ${subtitleAr ? 35 : 44}px "Cairo", "Tajawal", sans-serif`;
     ctx.fillText(titleAr, textCenterX, subtitleAr ? height * 0.45 : height * 0.56);
 
     if (subtitleAr) {
       ctx.fillStyle = '#CBD5E1';
-      ctx.font = '600 23px "Tajawal", "Cairo", sans-serif';
-      ctx.fillText(subtitleAr, textCenterX, height * 0.76);
+      ctx.font = '600 22px "Tajawal", "Cairo", sans-serif';
+      ctx.fillText(subtitleAr, textCenterX, height * 0.77);
     }
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -214,26 +448,31 @@ export class StoreScene {
     return tex;
   }
 
-  _createTiledFloorTexture() {
+  _createTiledFloorTexture(isDark = false) {
     const canvas = document.createElement('canvas');
     canvas.width = 512;
     canvas.height = 512;
     const ctx = canvas.getContext('2d');
 
-    ctx.fillStyle = '#F8FAFC';
+    ctx.fillStyle = isDark ? '#0F172A' : '#F8FAFC';
     ctx.fillRect(0, 0, 512, 512);
 
-    // Subtle porcelain tile grid
     const step = 64;
     for (let x = 0; x < 512; x += step) {
       for (let y = 0; y < 512; y += step) {
-        const shade = (x / step + y / step) % 2 === 0 ? '#F9FBFC' : '#F3F6FA';
-        ctx.fillStyle = shade;
+        const even = (x / step + y / step) % 2 === 0;
+        ctx.fillStyle = isDark
+          ? even
+            ? '#131D31'
+            : '#0F172A'
+          : even
+          ? '#F9FBFC'
+          : '#F2F6FA';
         ctx.fillRect(x + 1, y + 1, step - 2, step - 2);
       }
     }
 
-    ctx.strokeStyle = '#E2E8F0';
+    ctx.strokeStyle = isDark ? '#1E293B' : '#E2E8F0';
     ctx.lineWidth = 2;
     for (let i = 0; i <= 512; i += step) {
       ctx.beginPath();
@@ -255,37 +494,25 @@ export class StoreScene {
     return tex;
   }
 
-  _buildFloorAndShell() {
-    this.proceduralStoreGroup = new THREE.Group();
-    this.scene.add(this.proceduralStoreGroup);
+  _buildFloor1ShellAndLandmarks() {
+    const f1 = this.floorGroups.F1;
+    const m = this.themeMaterials;
 
     // Outer podium slab
-    const podiumGeo = new THREE.BoxGeometry(37.6, 0.36, 29.2);
-    const podiumMat = new THREE.MeshStandardMaterial({
-      color: 0xcbd5e1,
-      roughness: 0.8,
-    });
-    const podium = new THREE.Mesh(podiumGeo, podiumMat);
+    const podium = new THREE.Mesh(new THREE.BoxGeometry(37.6, 0.36, 29.2), m.podium);
     podium.position.set(0, -0.2, 0);
     podium.receiveShadow = true;
-    this.proceduralStoreGroup.add(podium);
+    f1.add(podium);
 
     // Main tiled hypermarket floor
-    const floorGeo = new THREE.PlaneGeometry(35.6, 26.8);
-    const floorMat = new THREE.MeshStandardMaterial({
-      map: this._createTiledFloorTexture(),
-      roughness: 0.55,
-      metalness: 0.04,
-    });
-    const floor = new THREE.Mesh(floorGeo, floorMat);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(35.6, 26.8), m.floorF1);
     floor.rotation.x = -Math.PI / 2;
-    floor.position.y = 0.0;
     floor.receiveShadow = true;
-    this.proceduralStoreGroup.add(floor);
+    f1.add(floor);
 
-    // Zone Accent Floor Mats (Produce wood-warmth, Bakery terracotta, Dairy frost strip, Butcher rose strip)
-    const addFloorZone = (x, z, w, d, colorHex, opacity = 0.22) => {
-      const m = new THREE.Mesh(
+    // Zone Accent Floor Mats
+    const addFloorZone = (x, z, w, d, colorHex, opacity = 0.16) => {
+      const mat = new THREE.Mesh(
         new THREE.PlaneGeometry(w, d),
         new THREE.MeshStandardMaterial({
           color: colorHex,
@@ -294,75 +521,60 @@ export class StoreScene {
           roughness: 0.7,
         })
       );
-      m.rotation.x = -Math.PI / 2;
-      m.position.set(x, 0.012, z);
-      m.receiveShadow = true;
-      this.proceduralStoreGroup.add(m);
+      mat.rotation.x = -Math.PI / 2;
+      mat.position.set(x, 0.012, z);
+      mat.receiveShadow = true;
+      f1.add(mat);
     };
 
-    addFloorZone(11.2, 3.8, 8.2, 6.2, 0x22c55e, 0.13); // Produce East-Front
-    addFloorZone(11.2, -3.8, 8.2, 6.2, 0xf59e0b, 0.14); // Bakery East-Rear
-    addFloorZone(-4.5, -10.1, 7.8, 3.1, 0x38bdf8, 0.18); // Dairy Fridge Wall
-    addFloorZone(3.0, -10.1, 7.5, 3.1, 0xf87171, 0.16); // Butchery Wall
-    addFloorZone(-10.8, 0.0, 8.0, 13.5, 0xa78bfa, 0.08); // Detergents West Wing
+    addFloorZone(11.2, 3.8, 8.2, 6.2, 0x22c55e, 0.14); // Produce
+    addFloorZone(11.2, -3.8, 8.2, 6.2, 0xf59e0b, 0.14); // Bakery
+    addFloorZone(-4.5, -10.1, 7.8, 3.1, 0x38bdf8, 0.19); // Dairy
+    addFloorZone(3.0, -10.1, 7.5, 3.1, 0xf87171, 0.17); // Butchery
+    addFloorZone(-10.8, 0.0, 8.0, 13.5, 0xa78bfa, 0.09); // Detergents
 
-    // Cutaway Perimeter Walls (Back, East, West full height; Front low glass rail for clear camera view)
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.75 });
-    const trimOrangeMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.4 });
-    const trimNavyMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 });
-
-    // Back Wall (Z = -12.3)
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(35.8, 3.8, 0.35), wallMat);
+    // Cutaway Perimeter Walls
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(35.8, 3.8, 0.35), m.wall);
     backWall.position.set(0, 1.9, -12.3);
     backWall.castShadow = true;
     backWall.receiveShadow = true;
-    this.proceduralStoreGroup.add(backWall);
+    f1.add(backWall);
 
-    const backStripe = new THREE.Mesh(new THREE.BoxGeometry(35.7, 0.32, 0.38), trimOrangeMat);
+    const backStripe = new THREE.Mesh(new THREE.BoxGeometry(35.7, 0.3, 0.38), m.trimOrange);
     backStripe.position.set(0, 3.35, -12.28);
-    this.proceduralStoreGroup.add(backStripe);
+    f1.add(backStripe);
 
-    // West Wall (X = -16.0)
-    const westWall = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.8, 25.8), wallMat);
+    const westWall = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.8, 25.8), m.wall);
     westWall.position.set(-16.0, 1.9, 0.4);
     westWall.castShadow = true;
     westWall.receiveShadow = true;
-    this.proceduralStoreGroup.add(westWall);
+    f1.add(westWall);
 
-    const westStripe = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.32, 25.7), trimOrangeMat);
+    const westStripe = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.3, 25.7), m.trimOrange);
     westStripe.position.set(-15.98, 3.35, 0.4);
-    this.proceduralStoreGroup.add(westStripe);
+    f1.add(westStripe);
 
-    // East Wall (X = +16.0)
-    const eastWall = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.8, 25.8), wallMat);
+    const eastWall = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.8, 25.8), m.wall);
     eastWall.position.set(16.0, 1.9, 0.4);
     eastWall.castShadow = true;
     eastWall.receiveShadow = true;
-    this.proceduralStoreGroup.add(eastWall);
+    f1.add(eastWall);
 
-    const eastStripe = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.32, 25.7), trimOrangeMat);
+    const eastStripe = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.3, 25.7), m.trimOrange);
     eastStripe.position.set(15.98, 3.35, 0.4);
-    this.proceduralStoreGroup.add(eastStripe);
+    f1.add(eastStripe);
 
-    // Front Low Cutaway Glass Curtain Wall (Z = +13.2) with gaps for Entrance & Exit
-    const glassMat = new THREE.MeshStandardMaterial({
-      color: 0x93c5fd,
-      transparent: true,
-      opacity: 0.32,
-      roughness: 0.15,
-      metalness: 0.1,
-    });
-
-    const frontCenterGlass = new THREE.Mesh(new THREE.BoxGeometry(17.5, 0.85, 0.14), glassMat);
+    // Front Low Cutaway Glass Curtain Wall
+    const frontCenterGlass = new THREE.Mesh(new THREE.BoxGeometry(17.5, 0.85, 0.14), m.glassCurtain);
     frontCenterGlass.position.set(-0.2, 0.425, 13.2);
-    this.proceduralStoreGroup.add(frontCenterGlass);
+    f1.add(frontCenterGlass);
 
-    const frontRail = new THREE.Mesh(new THREE.BoxGeometry(17.5, 0.08, 0.18), trimNavyMat);
+    const frontRail = new THREE.Mesh(new THREE.BoxGeometry(17.5, 0.08, 0.18), m.trimNavy);
     frontRail.position.set(-0.2, 0.86, 13.2);
-    this.proceduralStoreGroup.add(frontRail);
+    f1.add(frontRail);
 
-    // Perimeter Department Wall Signs
-    const addWallBanner = (x, y, z, rotY, titleAr, subtitleAr, accent) => {
+    // Department Wall Banners on F1
+    const addWallBanner = (group, x, y, z, rotY, titleAr, subtitleAr, accent) => {
       const tex = this._createSignTexture({
         width: 560,
         height: 140,
@@ -372,23 +584,26 @@ export class StoreScene {
         subtitleAr,
       });
       const sign = new THREE.Mesh(
-        new THREE.PlaneGeometry(4.4, 1.1),
+        new THREE.PlaneGeometry(4.4, 1.08),
         new THREE.MeshBasicMaterial({ map: tex })
       );
       sign.position.set(x, y, z);
       sign.rotation.y = rotY;
-      this.proceduralStoreGroup.add(sign);
+      group.add(sign);
     };
 
-    addWallBanner(10.6, 2.95, -12.08, 0, 'مخبوزات وفرن فتح الله', 'FRESH BAKERY & PASTRY', '#D97706');
-    addWallBanner(3.0, 2.95, -12.08, 0, 'جزارة اللحوم والدواجن', 'FRESH BUTCHERY & POULTRY', '#DC2626');
-    addWallBanner(-4.5, 2.95, -12.08, 0, 'ثلاجات الألبان والأجبان', 'CHILLED DAIRY & CHEESE', '#0284C7');
-    addWallBanner(-11.8, 2.95, -12.08, 0, 'المنظفات والعناية المنزلية', 'HOME CARE & DETERGENTS', '#7C3AED');
-    addWallBanner(15.78, 2.9, 3.8, -Math.PI / 2, 'الفواكه والخضروات الطازجة', 'FRESH PRODUCE MARKET', '#16A34A');
+    addWallBanner(f1, 10.6, 2.95, -12.08, 0, 'مخبوزات وفرن فتح الله', 'FRESH BAKERY & PASTRY', '#D97706');
+    addWallBanner(f1, 3.0, 2.95, -12.08, 0, 'جزارة اللحوم والدواجن', 'FRESH BUTCHERY & POULTRY', '#DC2626');
+    addWallBanner(f1, -4.5, 2.95, -12.08, 0, 'ثلاجات الألبان والأجبان', 'CHILLED DAIRY & CHEESE', '#0284C7');
+    addWallBanner(f1, -11.8, 2.95, -12.08, 0, 'المنظفات والعناية اليومية', 'DAILY CLEANING & PAPER', '#7C3AED');
+    addWallBanner(f1, 15.78, 2.9, 3.8, -Math.PI / 2, 'الفواكه والخضروات الطازجة', 'FRESH PRODUCE MARKET', '#16A34A');
+
+    // Entrance Gate & Kiosk + Checkouts on F1
+    this._buildEntranceAndCheckouts(f1);
   }
 
-  _buildEntranceAndCheckouts() {
-    // ================= 1. ENTRANCE GATE & TOUCH KIOSK (X = 11.0, Z = 11.5) =================
+  _buildEntranceAndCheckouts(targetGroup) {
+    // 1. ENTRANCE GATE & TOUCH KIOSK (X = 11.0, Z = 11.8)
     const entGroup = new THREE.Group();
     entGroup.position.set(11.0, 0, 11.8);
 
@@ -405,8 +620,8 @@ export class StoreScene {
       height: 150,
       bg: '#065F46',
       accent: '#10B981',
-      titleAr: 'مدخل فتح الله ماركت',
-      subtitleAr: 'ENTRANCE · أهلاً بكم',
+      titleAr: 'مدخل فتح الله ماركت (F1)',
+      subtitleAr: 'ENTRANCE · البداية هنا',
     });
     const archHeader = new THREE.Mesh(
       new THREE.BoxGeometry(4.6, 0.95, 0.36),
@@ -425,7 +640,6 @@ export class StoreScene {
     archPlaneBack.rotation.y = Math.PI;
     entGroup.add(archPlaneFront, archPlaneBack);
 
-    // Welcome green floor carpet
     const welcomeCarpet = new THREE.Mesh(
       new THREE.PlaneGeometry(3.6, 2.2),
       new THREE.MeshStandardMaterial({ color: 0x059669, roughness: 0.85 })
@@ -434,7 +648,6 @@ export class StoreScene {
     welcomeCarpet.position.set(0, 0.018, 0.2);
     entGroup.add(welcomeCarpet);
 
-    // Automatic entry swing barriers
     const gateGlassMat = new THREE.MeshStandardMaterial({
       color: 0x34d399,
       transparent: true,
@@ -452,9 +665,9 @@ export class StoreScene {
       entGroup.add(post, wing);
     });
 
-    // 3D Replica of THIS Interactive Wayfinding Kiosk ("أنت هنا / YOU ARE HERE")
+    // 3D Touch Kiosk Replica
     const kioskStand = new THREE.Group();
-    kioskStand.position.set(1.65, 0, -1.55); // World ~ (12.65, 0, 10.25) facing shopper
+    kioskStand.position.set(1.65, 0, -1.55);
     const standBase = new THREE.Mesh(
       new THREE.BoxGeometry(0.65, 0.08, 0.55),
       new THREE.MeshStandardMaterial({ color: 0x1e293b })
@@ -466,7 +679,6 @@ export class StoreScene {
     );
     standBody.position.y = 0.85;
     standBody.rotation.x = -0.12;
-    standBody.castShadow = true;
     const kioskScreen = new THREE.Mesh(
       new THREE.PlaneGeometry(0.46, 0.86),
       new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
@@ -477,9 +689,9 @@ export class StoreScene {
     kioskStand.rotation.y = -0.35;
     entGroup.add(kioskStand);
 
-    // Pulsing "You Are Here" floor beacon at Entrance start node (11.0, 10.4)
+    // Pulsing "You Are Here" floor beacon
     this.youAreHereRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.42, 0.65, 32),
+      new THREE.RingGeometry(0.45, 0.72, 32),
       new THREE.MeshBasicMaterial({
         color: 0x10b981,
         side: THREE.DoubleSide,
@@ -488,23 +700,23 @@ export class StoreScene {
       })
     );
     this.youAreHereRing.rotation.x = -Math.PI / 2;
-    this.youAreHereRing.position.set(11.0, 0.03, 10.1);
-    this.proceduralStoreGroup.add(this.youAreHereRing);
+    this.youAreHereRing.position.set(11.0, 0.03, 9.8);
+    targetGroup.add(this.youAreHereRing);
 
     const hereDisc = new THREE.Mesh(
-      new THREE.CircleGeometry(0.38, 28),
+      new THREE.CircleGeometry(0.4, 28),
       new THREE.MeshBasicMaterial({ color: 0x059669 })
     );
     hereDisc.rotation.x = -Math.PI / 2;
-    hereDisc.position.set(11.0, 0.032, 10.1);
-    this.proceduralStoreGroup.add(hereDisc);
+    hereDisc.position.set(11.0, 0.032, 9.8);
+    targetGroup.add(hereDisc);
 
-    // Neat row of orange shopping carts next to entrance
+    // Shopping Carts Row
     for (let c = 0; c < 4; c++) {
       const cart = new THREE.Group();
       const basket = new THREE.Mesh(
         new THREE.BoxGeometry(0.52, 0.36, 0.72),
-        new THREE.MeshStandardMaterial({ color: 0x94a3b8, wireframe: false, metalness: 0.4, roughness: 0.4 })
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.4, roughness: 0.4 })
       );
       basket.position.y = 0.52;
       const handle = new THREE.Mesh(
@@ -517,17 +729,16 @@ export class StoreScene {
       entGroup.add(cart);
     }
 
-    this.proceduralStoreGroup.add(entGroup);
+    targetGroup.add(entGroup);
 
-    // ================= 2. CHECKOUT COUNTERS (5 Lanes: X = -9.8 to +0.2, Z = +10.6) =================
+    // 2. CHECKOUT COUNTERS (5 Lanes: X = -9.8 to +0.2, Z = +10.6)
     const checkoutXs = [-9.8, -7.3, -4.8, -2.3, 0.2];
     checkoutXs.forEach((cx, idx) => {
       const lane = new THREE.Group();
       lane.position.set(cx, 0, 10.6);
 
-      // Counter Body
       const body = new THREE.Mesh(
-        new THREE.BoxGeometry(1.15, 0.86, 2.55),
+        new THREE.BoxGeometry(1.15, 0.86, 2.45),
         new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 })
       );
       body.position.y = 0.43;
@@ -535,41 +746,25 @@ export class StoreScene {
       body.receiveShadow = true;
       lane.add(body);
 
-      // Orange front accent panel
       const accent = new THREE.Mesh(
         new THREE.BoxGeometry(1.17, 0.72, 0.08),
-        new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.4 })
+        this.themeMaterials.trimOrange
       );
-      accent.position.set(0, 0.4, -1.26);
+      accent.position.set(0, 0.4, -1.21);
       lane.add(accent);
 
-      // Conveyor Belt
       const belt = new THREE.Mesh(
-        new THREE.BoxGeometry(0.62, 0.06, 2.1),
+        new THREE.BoxGeometry(0.62, 0.06, 2.0),
         new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.8 })
       );
       belt.position.set(-0.18, 0.88, 0);
       lane.add(belt);
 
-      // POS Register & Screen
-      const posPole = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.04, 0.04, 0.45, 10),
-        new THREE.MeshStandardMaterial({ color: 0x64748b })
-      );
-      posPole.position.set(0.32, 1.08, 0.25);
-      const posMonitor = new THREE.Mesh(
-        new THREE.BoxGeometry(0.36, 0.26, 0.06),
-        new THREE.MeshStandardMaterial({ color: 0x0f172a })
-      );
-      posMonitor.position.set(0.32, 1.28, 0.25);
-      lane.add(posPole, posMonitor);
-
-      // Illuminated Lane Number Cube Pole
       const lampPole = new THREE.Mesh(
         new THREE.CylinderGeometry(0.035, 0.035, 1.35, 10),
         new THREE.MeshStandardMaterial({ color: 0x94a3b8 })
       );
-      lampPole.position.set(0.38, 1.52, -0.85);
+      lampPole.position.set(0.38, 1.52, -0.82);
       const numTex = this._createSignTexture({
         width: 128,
         height: 128,
@@ -582,13 +777,12 @@ export class StoreScene {
         new THREE.BoxGeometry(0.44, 0.44, 0.44),
         new THREE.MeshBasicMaterial({ map: numTex })
       );
-      lampBox.position.set(0.38, 2.22, -0.85);
+      lampBox.position.set(0.38, 2.22, -0.82);
       lane.add(lampPole, lampBox);
 
-      this.proceduralStoreGroup.add(lane);
+      targetGroup.add(lane);
     });
 
-    // Checkout Zone Overhead Banner
     const chkBannerTex = this._createSignTexture({
       width: 560,
       height: 140,
@@ -597,249 +791,669 @@ export class StoreScene {
       titleAr: 'الكاشير والمحاسبة (١ – ٥)',
       subtitleAr: 'CHECKOUT COUNTERS & EXIT',
     });
-    const chkBanner = new THREE.Mesh(
-      new THREE.BoxGeometry(5.6, 0.95, 0.16),
-      new THREE.MeshStandardMaterial({ color: 0x0f172a })
-    );
+    const chkBanner = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.92, 0.16), this.themeMaterials.trimNavy);
     chkBanner.position.set(-4.8, 3.25, 10.6);
     const chkFace1 = new THREE.Mesh(
-      new THREE.PlaneGeometry(5.4, 0.88),
+      new THREE.PlaneGeometry(5.4, 0.86),
       new THREE.MeshBasicMaterial({ map: chkBannerTex })
     );
     chkFace1.position.set(-4.8, 3.25, 10.69);
     const chkFace2 = chkFace1.clone();
     chkFace2.position.z = 10.51;
     chkFace2.rotation.y = Math.PI;
-    this.proceduralStoreGroup.add(chkBanner, chkFace1, chkFace2);
+    targetGroup.add(chkBanner, chkFace1, chkFace2);
   }
 
   /**
-   * Builds all 64 addressable 3D bays directly from BAY_REGISTRY so every bayCode
-   * matches its exact visual geometry, stocked shelves, and interactive hitbox.
+   * Builds Floor 2 (الدور التاني - F2) floor slab with an authentic rectangular cutout opening
+   * around the Escalator Atrium Well + glass safety balustrades + F2 walls & department banners.
    */
-  _buildAllDeterministicBays() {
-    // Shared materials for crisp performance
-    const metalFrameMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5 });
-    const shelfDeckMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45 });
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.7 });
-    const lightWoodMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.65 });
-    const chillerBodyMat = new THREE.MeshStandardMaterial({ color: 0xe0f2fe, roughness: 0.35 });
-    const chillerBackGlow = new THREE.MeshBasicMaterial({ color: 0xf0f9ff });
-    const butcherBodyMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
+  _buildFloor2ShellAndAtrium() {
+    const f2 = this.floorGroups.F2;
+    const m = this.themeMaterials;
+    const hole = STORE_CONFIG.verticalConnectors.atriumOpeningF2;
+    // Total slab span: X in [-17.8, +17.8] (35.6m), Z in [-13.4, +13.4] (26.8m)
+    const minX = -17.8;
+    const maxX = 17.8;
+    const minZ = -13.4;
+    const maxZ = 13.4;
+    const slabThickness = 0.24;
 
-    // Palette per corridor/fixture for stocked low-poly grocery packages
-    const stockPalettes = {
+    const addSlabPiece = (x1, x2, z1, z2) => {
+      const w = x2 - x1;
+      const d = z2 - z1;
+      const cx = (x1 + x2) / 2;
+      const cz = (z1 + z2) / 2;
+
+      const topPlane = new THREE.Mesh(new THREE.PlaneGeometry(w, d), m.floorF2);
+      topPlane.rotation.x = -Math.PI / 2;
+      topPlane.position.set(cx, 0.0, cz);
+      topPlane.receiveShadow = true;
+      f2.add(topPlane);
+
+      const underBox = new THREE.Mesh(
+        new THREE.BoxGeometry(w, slabThickness, d),
+        m.slabUndersideF2
+      );
+      underBox.position.set(cx, -slabThickness / 2 - 0.005, cz);
+      f2.add(underBox);
+    };
+
+    // 4 clean rectangular slab sections framing the Atrium Escalator Well (hole.minX..maxX, hole.minZ..maxZ)
+    addSlabPiece(minX, maxX, minZ, hole.minZ); // Main South/Center store deck
+    addSlabPiece(minX, maxX, hole.maxZ, maxZ); // North front strip
+    addSlabPiece(minX, hole.minX, hole.minZ, hole.maxZ); // West of escalator opening
+    addSlabPiece(hole.maxX, maxX, hole.minZ, hole.maxZ); // East of escalator opening
+
+    // Atrium Escalator Well Trim & Glass Safety Balustrade Railings on F2
+    const railGlassMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.36,
+      roughness: 0.15,
+    });
+    const handrailMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      metalness: 0.5,
+      roughness: 0.3,
+    });
+
+    // North & South glass guards along the escalator well (leaving East & West landing entries open!)
+    const holeW = hole.maxX - hole.minX;
+    [hole.minZ - 0.06, hole.maxZ + 0.06].forEach((rz) => {
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(holeW + 0.16, 0.95, 0.06), railGlassMat);
+      glass.position.set((hole.minX + hole.maxX) / 2, 0.48, rz);
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(holeW + 0.2, 0.07, 0.1), handrailMat);
+      topBar.position.set((hole.minX + hole.maxX) / 2, 0.98, rz);
+      f2.add(glass, topBar);
+    });
+
+    // F2 Department Floor Zone Mats
+    const addF2Zone = (x, z, w, d, colorHex) => {
+      const mat = new THREE.Mesh(
+        new THREE.PlaneGeometry(w, d),
+        new THREE.MeshStandardMaterial({
+          color: colorHex,
+          transparent: true,
+          opacity: 0.13,
+          roughness: 0.7,
+        })
+      );
+      mat.rotation.x = -Math.PI / 2;
+      mat.position.set(x, 0.012, z);
+      f2.add(mat);
+    };
+
+    addF2Zone(10.8, 0.0, 8.2, 13.8, 0x2563eb); // Corridor E: Electronics & Appliances
+    addF2Zone(3.5, 0.0, 6.2, 13.8, 0xd97706); // Corridor F: Kitchenware
+    addF2Zone(-3.5, 0.0, 6.2, 13.8, 0xdb2777); // Corridor G: Apparel & Toys
+    addF2Zone(-10.8, 0.0, 8.2, 13.8, 0x0d9488); // Corridor H: Bulk Family Packs
+
+    // F2 Cutaway Perimeter Walls (slightly lower 3.2m cutaway for airy overview visibility)
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(35.8, 3.2, 0.32), m.wallF2);
+    backWall.position.set(0, 1.6, -12.3);
+    f2.add(backWall);
+
+    const westWall = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.2, 25.8), m.wallF2);
+    westWall.position.set(-16.0, 1.6, 0.4);
+    f2.add(westWall);
+
+    const eastWall = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.2, 25.8), m.wallF2);
+    eastWall.position.set(16.0, 1.6, 0.4);
+    f2.add(eastWall);
+
+    const frontGlassF2 = new THREE.Mesh(new THREE.BoxGeometry(31.5, 0.92, 0.12), m.glassCurtain);
+    frontGlassF2.position.set(0, 0.46, 13.2);
+    f2.add(frontGlassF2);
+
+    // F2 Department Wall Banners
+    const addBannerF2 = (x, y, z, rotY, titleAr, subtitleAr, accent) => {
+      const tex = this._createSignTexture({
+        width: 560,
+        height: 140,
+        bg: '#0F172A',
+        accent,
+        titleAr,
+        subtitleAr,
+      });
+      const sign = new THREE.Mesh(
+        new THREE.PlaneGeometry(4.4, 1.05),
+        new THREE.MeshBasicMaterial({ map: tex })
+      );
+      sign.position.set(x, y, z);
+      sign.rotation.y = rotY;
+      f2.add(sign);
+    };
+
+    addBannerF2(10.6, 2.55, -12.08, 0, 'الأجهزة المنزلية والشاشات (F2)', 'APPLIANCES & SMART TVs', '#2563EB');
+    addBannerF2(3.0, 2.55, -12.08, 0, 'أدوات المطبخ والمائدة (F2)', 'KITCHENWARE & COOKWARE', '#D97706');
+    addBannerF2(-4.5, 2.55, -12.08, 0, 'ملابس ومفروشات وألعاب (F2)', 'TEXTILES, APPAREL & TOYS', '#DB2777');
+    addBannerF2(-11.8, 2.55, -12.08, 0, 'منظفات وعبوات التوفير (F2)', 'BULK CLEANING & PAPER', '#0D9488');
+  }
+
+  /**
+   * Builds 3D Dual Escalators (صعود ⬆ & نزول ⬇) and the 3D Glass Elevator (مصعد 🛗)
+   * connecting F1 (Y=0) and F2 (Y=floor2Height), dynamically adapting to normal or exploded height!
+   */
+  _rebuildVerticalConnectors(floor2Height) {
+    if (Math.abs(floor2Height - this._lastBuiltConnectorHeight) < 0.03) return;
+    this._lastBuiltConnectorHeight = floor2Height;
+    this._clearGroup(this.verticalConnectorsGroup);
+
+    const vc = STORE_CONFIG.verticalConnectors;
+
+    // Helper to build one realistic 3D Escalator between (x1, y1, z) and (x2, y2, z)
+    const buildEscalatorUnit = ({
+      xStart,
+      yStart,
+      xEnd,
+      yEnd,
+      zCenter,
+      accentHex,
+      labelAr,
+      badgeAr,
+    }) => {
+      const unit = new THREE.Group();
+      const dx = xEnd - xStart;
+      const dy = yEnd - yStart;
+      const runLen = Math.hypot(dx, dy);
+      const angle = Math.atan2(dy, dx); // signed incline angle in XY plane
+      const midX = (xStart + xEnd) / 2;
+      const midY = (yStart + yEnd) / 2;
+
+      // Inclined structural steel truss + glowing glass balustrades
+      const inclineGroup = new THREE.Group();
+      inclineGroup.position.set(midX, midY, zCenter);
+      inclineGroup.rotation.z = angle;
+
+      const truss = new THREE.Mesh(
+        new THREE.BoxGeometry(runLen, 0.34, 1.04),
+        new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.5, roughness: 0.35 })
+      );
+      truss.position.y = -0.18;
+      truss.castShadow = true;
+      inclineGroup.add(truss);
+
+      // Glowing side LED accent strips along escalator truss
+      const ledMat = new THREE.MeshBasicMaterial({ color: accentHex });
+      [-0.53, 0.53].forEach((sz) => {
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(runLen * 0.98, 0.06, 0.03), ledMat);
+        strip.position.set(0, -0.02, sz);
+        inclineGroup.add(strip);
+
+        // Glass side balustrade + dark moving handrail
+        const glassSide = new THREE.Mesh(
+          new THREE.BoxGeometry(runLen * 0.98, 0.72, 0.04),
+          new THREE.MeshStandardMaterial({
+            color: 0xbae6fd,
+            transparent: true,
+            opacity: 0.38,
+            roughness: 0.1,
+          })
+        );
+        glassSide.position.set(0, 0.38, sz * 0.92);
+        inclineGroup.add(glassSide);
+
+        const handrail = new THREE.Mesh(
+          new THREE.BoxGeometry(runLen + 0.3, 0.08, 0.09),
+          new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.3 })
+        );
+        handrail.position.set(0, 0.76, sz * 0.92);
+        inclineGroup.add(handrail);
+      });
+
+      unit.add(inclineGroup);
+
+      // Individual horizontal stair treads along the escalator slope
+      const stepCount = Math.max(14, Math.round(runLen * 3.2));
+      const treadGeo = new THREE.BoxGeometry(0.28, 0.08, 0.86);
+      const treadMat = new THREE.MeshStandardMaterial({
+        color: 0x475569,
+        metalness: 0.45,
+        roughness: 0.4,
+      });
+      const stepInst = new THREE.InstancedMesh(treadGeo, treadMat, stepCount);
+      const dummy = new THREE.Object3D();
+      for (let i = 0; i < stepCount; i++) {
+        const t = (i + 0.5) / stepCount;
+        dummy.position.set(xStart + dx * t, yStart + dy * t + 0.04, zCenter);
+        dummy.rotation.set(0, 0, 0);
+        dummy.updateMatrix();
+        stepInst.setMatrixAt(i, dummy.matrix);
+      }
+      stepInst.instanceMatrix.needsUpdate = true;
+      unit.add(stepInst);
+
+      // Landing floor plates at bottom and top
+      const plateGeo = new THREE.BoxGeometry(0.75, 0.05, 1.06);
+      const plateMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.4 });
+      const startPlate = new THREE.Mesh(plateGeo, plateMat);
+      startPlate.position.set(xStart, yStart + 0.025, zCenter);
+      const endPlate = new THREE.Mesh(plateGeo, plateMat);
+      endPlate.position.set(xEnd, yEnd + 0.025, zCenter);
+      unit.add(startPlate, endPlate);
+
+      // Crisp Bilingual Portal Sign at entry landing
+      const signTex = this._createSignTexture({
+        width: 360,
+        height: 112,
+        bg: '#0F172A',
+        accent: `#${new THREE.Color(accentHex).getHexString()}`,
+        titleAr: labelAr,
+        badgeText: badgeAr,
+      });
+      const signPole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.035, 0.035, 2.2, 8),
+        new THREE.MeshStandardMaterial({ color: 0x64748b })
+      );
+      signPole.position.set(xStart, yStart + 1.1, zCenter - 0.55);
+      const signBoard = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.75, 0.54),
+        new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide })
+      );
+      signBoard.position.set(xStart, yStart + 2.25, zCenter - 0.55);
+      unit.add(signPole, signBoard);
+
+      this.verticalConnectorsGroup.add(unit);
+    };
+
+    // 1. UP Escalator: F1 (X=6.85, Y=0, Z=10.1) -> F2 (X=2.55, Y=floor2Height, Z=10.1)
+    buildEscalatorUnit({
+      xStart: vc.escalatorUp.f1Visual.x,
+      yStart: 0,
+      xEnd: vc.escalatorUp.f2Visual.x,
+      yEnd: floor2Height,
+      zCenter: vc.escalatorUp.f1Visual.z,
+      accentHex: 0x10b981,
+      labelAr: 'سلم صعود للدور التاني',
+      badgeAr: 'F2 ⬆',
+    });
+
+    // 2. DOWN Escalator: F2 (X=6.85, Y=floor2Height, Z=11.25) -> F1 (X=2.55, Y=0, Z=11.25)
+    buildEscalatorUnit({
+      xStart: vc.escalatorDown.f2Visual.x,
+      yStart: floor2Height,
+      xEnd: vc.escalatorDown.f1Visual.x,
+      yEnd: 0,
+      zCenter: vc.escalatorDown.f2Visual.z,
+      accentHex: 0xf59e0b,
+      labelAr: 'سلم نزول للدور الأرضي',
+      badgeAr: 'F1 ⬇',
+    });
+
+    // 3. 3D GLASS ELEVATOR SHAFT & CABIN (X = -13.0, Z = 10.85, spanning F1 <-> F2)
+    const elevX = vc.elevator.shaftXZ.x;
+    const elevZ = vc.elevator.shaftXZ.z;
+    const totalShaftH = floor2Height + 3.2;
+    const elevGroup = new THREE.Group();
+    elevGroup.position.set(elevX, 0, elevZ);
+
+    // 4 steel corner structural columns
+    const colMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      metalness: 0.55,
+      roughness: 0.35,
+    });
+    [
+      [-0.95, -0.85],
+      [0.95, -0.85],
+      [-0.95, 0.85],
+      [0.95, 0.85],
+    ].forEach(([cx, cz]) => {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, totalShaftH, 0.12), colMat);
+      post.position.set(cx, totalShaftH / 2, cz);
+      elevGroup.add(post);
+    });
+
+    // Translucent panoramic glass shaft enclosure
+    const shaftGlass = new THREE.Mesh(
+      new THREE.BoxGeometry(1.86, totalShaftH, 1.66),
+      new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.22,
+        roughness: 0.1,
+        metalness: 0.2,
+      })
+    );
+    shaftGlass.position.y = totalShaftH / 2;
+    elevGroup.add(shaftGlass);
+
+    // Elevator cabin + glowing ceiling light
+    const cabin = new THREE.Mesh(
+      new THREE.BoxGeometry(1.56, 2.25, 1.38),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.4, roughness: 0.35 })
+    );
+    cabin.position.y = 1.15;
+    elevGroup.add(cabin);
+    this.elevatorCabinMesh = cabin;
+
+    // Sliding stainless steel elevator doors on BOTH F1 (y=0) and F2 (y=floor2Height)
+    const doorMat = new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      metalness: 0.65,
+      roughness: 0.25,
+    });
+    [0, floor2Height].forEach((ly, idx) => {
+      [-0.36, 0.36].forEach((dx) => {
+        const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.68, 2.1, 0.06), doorMat);
+        doorLeaf.position.set(dx, ly + 1.05, -0.86);
+        elevGroup.add(doorLeaf);
+      });
+
+      const headerTex = this._createSignTexture({
+        width: 340,
+        height: 96,
+        bg: '#0F172A',
+        accent: '#0284C7',
+        titleAr: idx === 0 ? 'المصعد · صعود F2' : 'المصعد · نزول F1',
+        badgeText: '🛗',
+      });
+      const headerSign = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.85, 0.52),
+        new THREE.MeshBasicMaterial({ map: headerTex })
+      );
+      headerSign.position.set(0, ly + 2.42, -0.88);
+      headerSign.rotation.y = Math.PI; // Faces -Z toward Front Boulevard Z=8.0!
+      // Add second face facing +Z for front camera visibility
+      const headerFront = headerSign.clone();
+      headerFront.rotation.y = 0;
+      headerFront.position.z = -0.85;
+      elevGroup.add(headerSign, headerFront);
+    });
+
+    this.verticalConnectorsGroup.add(elevGroup);
+  }
+
+  /**
+   * Builds all 128 detailed 4-tier 3D retail shelving units across F1 (64 bays) and F2 (64 bays)
+   * AND populates them with lightweight InstancedMesh low-poly 3D merchandise (~2,500 items in 16 draw calls).
+   */
+  _buildAllDeterministicBaysAndInstancedStock() {
+    const m = this.themeMaterials;
+
+    // Collect world-relative-to-floor matrices for InstancedMesh pools per floor & mesh archetype
+    const instanceBuckets = {
+      F1: { carton: [], bottle: [], box: [], can: [], bag: [], produce: [], bakery: [], appliance: [] },
+      F2: { carton: [], bottle: [], box: [], can: [], bag: [], produce: [], bakery: [], appliance: [] },
+    };
+
+    const palettes = {
       produce: [0x22c55e, 0xf59e0b, 0xef4444, 0xeab308, 0xf97316],
       bakery: [0xd97706, 0xb45309, 0xfbbf24, 0x92400e],
       butcher: [0xdc2626, 0xef4444, 0xf87171, 0xb91c1c],
-      fridge: [0x0284c7, 0x38bdf8, 0x2563eb, 0xfacc15, 0xffffff],
+      fridge: [0x0284c7, 0x38bdf8, 0x2563eb, 0xfacc15, 0xf8fafc],
       A: [0xdc2626, 0xf59e0b, 0x16a34a, 0x0ea5e9],
       B: [0x0284c7, 0x15803d, 0xeab308, 0xdc2626, 0x1d4ed8],
       C: [0xd97706, 0x0284c7, 0x7c3aed, 0x2563eb],
       D: [0x16a34a, 0x8b5cf6, 0xec4899, 0x06b6d4, 0x22c55e],
+      E: [0x1e3a8a, 0x2563eb, 0x334155, 0x0284c7, 0x475569],
+      F: [0xb45309, 0xdc2626, 0x0f766e, 0xd97706, 0x1d4ed8],
+      G: [0xdb2777, 0x9333ea, 0xec4899, 0x6366f1, 0xf43f5e],
+      H: [0x0d9488, 0x0f766e, 0x16a34a, 0x0284c7, 0x14b8a6],
     };
 
+    const pickArchetypeForBay = (bay, levelIdx, slotIdx) => {
+      switch (bay.fixtureType) {
+        case 'produce':
+          return 'produce';
+        case 'bakery':
+          return levelIdx === 3 ? 'box' : 'bakery';
+        case 'butcher':
+          return 'box';
+        case 'fridge':
+          return (levelIdx + slotIdx) % 2 === 0 ? 'carton' : 'can';
+        case 'electronics':
+        case 'houseware':
+          return levelIdx <= 1 ? 'appliance' : 'box';
+        case 'apparel':
+        case 'toys':
+          return (levelIdx + slotIdx) % 2 === 0 ? 'appliance' : 'bag';
+        case 'bulk':
+          return levelIdx === 0 ? 'bottle' : (slotIdx % 2 === 0 ? 'bag' : 'bottle');
+        default: {
+          // F1 Gondolas by corridor department character
+          if (bay.corridor === 'A') return levelIdx % 2 === 0 ? 'box' : 'carton';
+          if (bay.corridor === 'B') {
+            if (bay.bayNum <= 6) return 'bottle';
+            if (bay.bayNum <= 9) return 'can';
+            return levelIdx === 0 ? 'bottle' : 'bag';
+          }
+          if (bay.corridor === 'C') return bay.bayNum <= 3 ? 'can' : 'carton';
+          return levelIdx % 2 === 0 ? 'bag' : 'bottle';
+        }
+      }
+    };
+
+    const localDummy = new THREE.Object3D();
+    const bayTransform = new THREE.Matrix4();
+    const itemMatrix = new THREE.Matrix4();
+
     Object.values(BAY_REGISTRY).forEach((bay) => {
+      const floorGroup = this.floorGroups[bay.floor];
       const bayGroup = new THREE.Group();
       bayGroup.position.set(bay.x, 0, bay.z);
 
-      // Rotate local group so local +Z ALWAYS faces outward toward the shopper aisle!
-      if (bay.facing === '+X') {
-        bayGroup.rotation.y = Math.PI / 2;
-      } else if (bay.facing === '-X') {
-        bayGroup.rotation.y = -Math.PI / 2;
-      } else {
-        bayGroup.rotation.y = 0; // '+Z'
-      }
+      let rotY = 0;
+      if (bay.facing === '+X') rotY = Math.PI / 2;
+      else if (bay.facing === '-X') rotY = -Math.PI / 2;
+      bayGroup.rotation.y = rotY;
+
+      bayTransform.makeRotationY(rotY);
+      bayTransform.setPosition(bay.x, 0, bay.z);
 
       const w = bay.width * 0.95;
       const d = bay.depth * 0.92;
-      const bodyMeshes = [];
+      const deckHeights = getBayShelfDeckHeights(bay.fixtureType);
+      const corridorMeta = STORE_CONFIG.corridors[bay.corridor];
 
       if (bay.fixtureType === 'produce') {
-        // Slanted Wooden Produce Market Table + Fruit Crates
-        const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.68, d), woodMat);
-        base.position.y = 0.34;
+        // 4-Tier Stepped Wooden Produce Market Stand
+        const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.36, d * 0.92), m.woodDark);
+        base.position.y = 0.18;
         base.castShadow = true;
         base.receiveShadow = true;
         bayGroup.add(base);
-        bodyMeshes.push(base);
 
-        const crateTray = new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, 0.18, d * 0.92), lightWoodMat);
-        crateTray.position.set(0, 0.78, 0.02);
-        crateTray.rotation.x = 0.2;
-        crateTray.castShadow = true;
-        bayGroup.add(crateTray);
-        bodyMeshes.push(crateTray);
+        // Side wooden A-frame uprights
+        [-w * 0.47, w * 0.47].forEach((ux) => {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.38, 0.08), m.woodDark);
+          post.position.set(ux, 0.69, -d * 0.22);
+          bayGroup.add(post);
+        });
 
-        // Colorful low-poly produce mounds inside crates
-        const colors = stockPalettes.produce;
-        for (let c = -1; c <= 1; c++) {
-          const fruitColor = colors[(bay.bayNum + c + 3) % colors.length];
-          const fruitMat = new THREE.MeshStandardMaterial({ color: fruitColor, roughness: 0.45 });
-          for (let r = 0; r < 2; r++) {
-            const mound = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16, 0), fruitMat);
-            mound.position.set(c * (w * 0.29), 0.92 - r * 0.06, -0.14 + r * 0.28);
-            bayGroup.add(mound);
-          }
-        }
+        [1, 2, 3, 4].forEach((lvl, sIdx) => {
+          const dy = deckHeights[lvl];
+          const zStep = 0.24 - sIdx * 0.15;
+          const tray = new THREE.Mesh(
+            new THREE.BoxGeometry(w * 0.92, 0.08, 0.28),
+            m.woodLight
+          );
+          tray.position.set(0, dy, zStep);
+          tray.rotation.x = 0.14;
+          tray.castShadow = true;
+          bayGroup.add(tray);
+        });
       } else if (bay.fixtureType === 'bakery') {
-        // Warm Artisan Bakery Display Case with Sneeze Glass & Pastries
-        const counter = new THREE.Mesh(new THREE.BoxGeometry(w, 0.85, d), lightWoodMat);
-        counter.position.y = 0.425;
-        counter.castShadow = true;
-        counter.receiveShadow = true;
-        bayGroup.add(counter);
-        bodyMeshes.push(counter);
+        // 4-Tier Artisan Wood & Glass Bakery Display Unit
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(w, 0.38, d * 0.9), m.woodDark);
+        plinth.position.y = 0.19;
+        plinth.castShadow = true;
+        bayGroup.add(plinth);
 
-        const upperRack = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, 0.85, d * 0.65), woodMat);
-        upperRack.position.set(0, 1.25, -d * 0.14);
-        upperRack.castShadow = true;
-        bayGroup.add(upperRack);
-        bodyMeshes.push(upperRack);
+        const backBoard = new THREE.Mesh(new THREE.BoxGeometry(w, 1.68, 0.08), m.woodDark);
+        backBoard.position.set(0, 0.84, -d * 0.36);
+        bayGroup.add(backBoard);
 
-        const glassCase = new THREE.Mesh(
-          new THREE.BoxGeometry(w * 0.94, 0.56, d * 0.88),
+        [1, 2, 3, 4].forEach((lvl) => {
+          const dy = deckHeights[lvl];
+          const shelf = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, 0.04, d * 0.68), m.woodLight);
+          shelf.position.set(0, dy, 0.04);
+          bayGroup.add(shelf);
+        });
+
+        const sneezeGlass = new THREE.Mesh(
+          new THREE.BoxGeometry(w * 0.96, 1.18, 0.04),
           new THREE.MeshStandardMaterial({
             color: 0xfef3c7,
             transparent: true,
-            opacity: 0.34,
-            roughness: 0.15,
+            opacity: 0.28,
+            roughness: 0.12,
           })
         );
-        glassCase.position.set(0, 1.12, 0.02);
-        bayGroup.add(glassCase);
-
-        // Golden bread loaves
-        const loafMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.55 });
-        for (let i = -2; i <= 2; i++) {
-          const loaf = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.18, 4, 8), loafMat);
-          loaf.rotation.z = Math.PI / 2;
-          loaf.position.set(i * 0.26, 0.95, 0.12);
-          bayGroup.add(loaf);
-        }
+        sneezeGlass.position.set(0, 0.98, d * 0.38);
+        bayGroup.add(sneezeGlass);
       } else if (bay.fixtureType === 'butcher') {
-        // Fresh Butchery Refrigerated Deli Counter
-        const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.88, d), butcherBodyMat);
-        base.position.y = 0.44;
-        base.castShadow = true;
-        base.receiveShadow = true;
-        bayGroup.add(base);
-        bodyMeshes.push(base);
+        // 4-Tier Refrigerated Butchery & Poultry Deli Showcase
+        const cabinet = new THREE.Mesh(new THREE.BoxGeometry(w, 0.42, d * 0.92), m.butcherBody);
+        cabinet.position.y = 0.21;
+        cabinet.castShadow = true;
+        bayGroup.add(cabinet);
 
-        const redStripe = new THREE.Mesh(
-          new THREE.BoxGeometry(w + 0.02, 0.24, 0.06),
+        const backWall = new THREE.Mesh(new THREE.BoxGeometry(w, 1.65, 0.09), m.butcherBody);
+        backWall.position.set(0, 0.825, -d * 0.36);
+        bayGroup.add(backWall);
+
+        const redBumper = new THREE.Mesh(
+          new THREE.BoxGeometry(w + 0.02, 0.14, 0.05),
           new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.4 })
         );
-        redStripe.position.set(0, 0.55, d / 2 + 0.01);
-        bayGroup.add(redStripe);
+        redBumper.position.set(0, 0.32, d * 0.46);
+        bayGroup.add(redBumper);
 
-        const deliGlass = new THREE.Mesh(
-          new THREE.BoxGeometry(w * 0.96, 0.52, d * 0.88),
+        [1, 2, 3, 4].forEach((lvl) => {
+          const dy = deckHeights[lvl];
+          const trayDeck = new THREE.Mesh(new THREE.BoxGeometry(w * 0.93, 0.035, d * 0.66), m.shelfDeck);
+          trayDeck.position.set(0, dy, 0.04);
+          bayGroup.add(trayDeck);
+        });
+
+        const frontGlass = new THREE.Mesh(
+          new THREE.BoxGeometry(w * 0.96, 1.12, 0.04),
           new THREE.MeshStandardMaterial({
             color: 0xffe4e6,
             transparent: true,
-            opacity: 0.36,
+            opacity: 0.28,
             roughness: 0.1,
           })
         );
-        deliGlass.position.set(0, 1.12, 0);
-        bayGroup.add(deliGlass);
-
-        // Meat trays inside counter
-        for (let i = -1; i <= 1; i++) {
-          const tray = new THREE.Mesh(
-            new THREE.BoxGeometry(0.38, 0.08, 0.52),
-            new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.4 })
-          );
-          tray.position.set(i * 0.46, 0.93, 0.05);
-          bayGroup.add(tray);
-        }
+        frontGlass.position.set(0, 0.96, d * 0.39);
+        bayGroup.add(frontGlass);
       } else if (bay.fixtureType === 'fridge') {
-        // Tall Multi-Deck Illuminated Dairy Chiller
-        const cabinet = new THREE.Mesh(new THREE.BoxGeometry(w, 2.22, d * 0.85), chillerBodyMat);
-        cabinet.position.set(0, 1.11, -0.04);
-        cabinet.castShadow = true;
-        cabinet.receiveShadow = true;
-        bayGroup.add(cabinet);
-        bodyMeshes.push(cabinet);
+        // 4-Tier Illuminated Dairy & Cheese Chiller Unit
+        const cabinetBack = new THREE.Mesh(new THREE.BoxGeometry(w, 2.24, 0.12), m.chillerBody);
+        cabinetBack.position.set(0, 1.12, -d * 0.36);
+        cabinetBack.castShadow = true;
+        bayGroup.add(cabinetBack);
 
-        const glowPanel = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.9, 1.85), chillerBackGlow);
-        glowPanel.position.set(0, 1.12, d * 0.39);
-        bayGroup.add(glowPanel);
+        const glowBack = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.9, 1.92), m.chillerGlow);
+        glowBack.position.set(0, 1.1, -d * 0.29);
+        bayGroup.add(glowBack);
+
+        // Side chiller glass partitions
+        [-w * 0.48, w * 0.48].forEach((sx) => {
+          const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.05, 2.18, d * 0.78), m.chillerBody);
+          sideWall.position.set(sx, 1.09, 0.02);
+          bayGroup.add(sideWall);
+        });
 
         const canopy = new THREE.Mesh(
-          new THREE.BoxGeometry(w + 0.02, 0.22, d * 0.95),
+          new THREE.BoxGeometry(w + 0.02, 0.2, d * 0.88),
           new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35 })
         );
-        canopy.position.set(0, 2.15, 0.02);
+        canopy.position.set(0, 2.16, 0.04);
         bayGroup.add(canopy);
 
-        const levels = [0.44, 0.90, 1.36, 1.80];
-        const palette = stockPalettes.fridge;
-        levels.forEach((ly, sIdx) => {
-          const shelf = new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, 0.04, d * 0.48), shelfDeckMat);
-          shelf.position.set(0, ly - 0.08, d * 0.2);
+        [1, 2, 3, 4].forEach((lvl) => {
+          const dy = deckHeights[lvl];
+          const shelf = new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, 0.038, d * 0.64), m.shelfDeck);
+          shelf.position.set(0, dy, 0.06);
           bayGroup.add(shelf);
-
-          for (let k = -2; k <= 2; k++) {
-            const carton = new THREE.Mesh(
-              new THREE.BoxGeometry(0.18, 0.26, 0.18),
-              new THREE.MeshStandardMaterial({
-                color: palette[(bay.bayNum + sIdx + k + 5) % palette.length],
-                roughness: 0.35,
-              })
-            );
-            carton.position.set(k * 0.25, ly + 0.07, d * 0.22);
-            bayGroup.add(carton);
-          }
         });
       } else {
-        // Standard 4-Level Supermarket Gondola Rack
-        const backSpine = new THREE.Mesh(new THREE.BoxGeometry(w, 2.14, 0.1), metalFrameMat);
-        backSpine.position.set(0, 1.07, -d * 0.35);
-        backSpine.castShadow = true;
-        backSpine.receiveShadow = true;
-        bayGroup.add(backSpine);
-        bodyMeshes.push(backSpine);
+        // Detailed Multi-Tier Retail Gondola Unit (F1 Grocery & F2 Electronics/Houseware/Apparel/Toys/Bulk)
+        // 1. Vertical steel uprights (left & right posts)
+        [-w * 0.475, w * 0.475].forEach((ux) => {
+          const rearPost = new THREE.Mesh(new THREE.BoxGeometry(0.055, 2.22, 0.065), m.metalFrame);
+          rearPost.position.set(ux, 1.11, -d * 0.35);
+          rearPost.castShadow = true;
+          const baseFoot = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, d * 0.78), m.metalFrame);
+          baseFoot.position.set(ux, 0.06, 0.02);
+          bayGroup.add(rearPost, baseFoot);
+        });
 
-        const baseDeck = new THREE.Mesh(new THREE.BoxGeometry(w, 0.16, d * 0.85), metalFrameMat);
-        baseDeck.position.set(0, 0.08, 0.02);
-        baseDeck.receiveShadow = true;
-        bayGroup.add(baseDeck);
+        // 2. Slatted back panel + base kickplate
+        const backPanel = new THREE.Mesh(new THREE.BoxGeometry(w * 0.93, 2.12, 0.05), m.backPanel);
+        backPanel.position.set(0, 1.08, -d * 0.35);
+        backPanel.castShadow = true;
+        backPanel.receiveShadow = true;
+        bayGroup.add(backPanel);
 
-        const levels = [0.44, 0.90, 1.36, 1.80];
-        const palette = stockPalettes[bay.corridor] || stockPalettes.B;
+        const kickplate = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, 0.14, 0.04), m.metalFrame);
+        kickplate.position.set(0, 0.07, d * 0.36);
+        bayGroup.add(kickplate);
 
-        levels.forEach((ly, sIdx) => {
-          const shelf = new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, 0.045, d * 0.72), shelfDeckMat);
-          shelf.position.set(0, ly - 0.09, 0.04);
+        // 3. Department-colored top header valence
+        const headerBar = new THREE.Mesh(
+          new THREE.BoxGeometry(w * 0.98, 0.14, d * 0.76),
+          new THREE.MeshStandardMaterial({ color: corridorMeta.color, roughness: 0.42 })
+        );
+        headerBar.position.set(0, 2.17, 0.02);
+        bayGroup.add(headerBar);
+
+        // 4. Four distinct physical shelf levels (Level 1 = bottom .. Level 4 = top) + front price rails
+        [1, 2, 3, 4].forEach((lvl) => {
+          const dy = deckHeights[lvl];
+          const shelf = new THREE.Mesh(new THREE.BoxGeometry(w * 0.93, 0.042, d * 0.72), m.shelfDeck);
+          shelf.position.set(0, dy, 0.03);
           shelf.castShadow = true;
           shelf.receiveShadow = true;
           bayGroup.add(shelf);
-          bodyMeshes.push(shelf);
 
-          // Stocked low-poly grocery boxes on each level
-          for (let k = -2; k <= 2; k++) {
-            const boxH = 0.2 + ((sIdx + Math.abs(k)) % 2) * 0.07;
-            const itemBox = new THREE.Mesh(
-              new THREE.BoxGeometry(0.21, boxH, 0.22),
-              new THREE.MeshStandardMaterial({
-                color: palette[(bay.bayNum + sIdx + k + 4) % palette.length],
-                roughness: 0.45,
-              })
-            );
-            itemBox.position.set(k * 0.27, ly - 0.06 + boxH / 2, 0.14);
-            bayGroup.add(itemBox);
-          }
+          // Front price-tag rail strip
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(w * 0.93, 0.036, 0.02), m.priceRail);
+          rail.position.set(0, dy - 0.004, 0.03 + d * 0.36 + 0.008);
+          bayGroup.add(rail);
         });
       }
 
-      // Crisp Bay Code Top Signplate (e.g. "A02", "B12", "D08") on every single bay!
-      const corridorMeta = STORE_CONFIG.corridors[bay.corridor];
+      // Queue low-poly 3D product instances across all 4 shelf levels for this bay
+      const palette = palettes[bay.fixtureType] || palettes[bay.corridor] || palettes.B;
+      const slotsCount = bay.fixtureType === 'electronics' ? 3 : 5;
+      const slotSpacing = bay.fixtureType === 'electronics' ? 0.42 : 0.26;
+
+      [1, 2, 3, 4].forEach((lvl, levelIdx) => {
+        const dy = deckHeights[lvl];
+        const zLocal =
+          bay.fixtureType === 'produce' ? 0.24 - levelIdx * 0.15 : 0.16;
+
+        for (let s = 0; s < slotsCount; s++) {
+          const xLocal = (s - (slotsCount - 1) / 2) * slotSpacing;
+          const arch = pickArchetypeForBay(bay, levelIdx, s);
+          const colorHex = palette[(bay.bayNum + levelIdx * 2 + s) % palette.length];
+
+          localDummy.position.set(xLocal, dy + 0.02, zLocal);
+          localDummy.rotation.set(
+            0,
+            arch === 'produce' ? (s * 0.7) % 1.5 : 0,
+            0
+          );
+          const scaleVar = 0.92 + ((bay.bayNum + s + levelIdx) % 3) * 0.06;
+          localDummy.scale.set(1, scaleVar, 1);
+          localDummy.updateMatrix();
+
+          itemMatrix.multiplyMatrices(bayTransform, localDummy.matrix);
+          instanceBuckets[bay.floor][arch].push({
+            matrix: itemMatrix.clone(),
+            color: new THREE.Color(colorHex),
+          });
+        }
+      });
+
+      // Crisp Bay Code Top Signplate (e.g. "A01", "E07")
       const codeTex = this._createSignTexture({
-        width: 192,
-        height: 84,
+        width: 210,
+        height: 88,
         bg: '#0F172A',
         accent: corridorMeta.color,
         titleAr: bay.bayCode,
@@ -847,33 +1461,20 @@ export class StoreScene {
       });
       const signY =
         bay.fixtureType === 'produce'
-          ? 1.28
+          ? 1.52
           : bay.fixtureType === 'butcher' || bay.fixtureType === 'bakery'
-          ? 1.68
-          : 2.34;
+          ? 1.82
+          : 2.38;
       const codePlate = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.68, 0.3),
+        new THREE.PlaneGeometry(0.7, 0.3),
         new THREE.MeshBasicMaterial({ map: codeTex, side: THREE.DoubleSide })
       );
-      codePlate.position.set(0, signY, 0.16);
+      codePlate.position.set(0, signY, 0.14);
       bayGroup.add(codePlate);
 
-      // Floor & Volumetric Selection Highlight Aura (hidden until bay is hovered or in shopping list)
-      const highlightMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(w + 0.14, signY + 0.05, d + 0.22),
-        new THREE.MeshBasicMaterial({
-          color: 0xea580c,
-          transparent: true,
-          opacity: 0.0,
-          depthWrite: false,
-        })
-      );
-      highlightMesh.position.set(0, (signY + 0.05) / 2, 0.06);
-      bayGroup.add(highlightMesh);
-
-      // Floor pad highlight right in front of the bay
+      // Subtle floor pad right in front of the active bay
       const floorPad = new THREE.Mesh(
-        new THREE.PlaneGeometry(w + 0.12, 0.55),
+        new THREE.PlaneGeometry(w + 0.08, 0.48),
         new THREE.MeshBasicMaterial({
           color: 0x10b981,
           transparent: true,
@@ -882,53 +1483,109 @@ export class StoreScene {
         })
       );
       floorPad.rotation.x = -Math.PI / 2;
-      floorPad.position.set(0, 0.024, d / 2 + 0.28);
+      floorPad.position.set(0, 0.022, d / 2 + 0.25);
       bayGroup.add(floorPad);
 
-      // Invisible generous raycast hitbox for touch/click responsiveness
+      // Generous invisible raycast hitbox (detects both bayCode AND exact shelfLevel 1..4 from hit Y!)
       const hitbox = new THREE.Mesh(
-        new THREE.BoxGeometry(w + 0.1, signY + 0.2, d + 0.25),
+        new THREE.BoxGeometry(w + 0.08, signY + 0.15, d + 0.22),
         new THREE.MeshBasicMaterial({ visible: false })
       );
-      hitbox.position.set(0, (signY + 0.2) / 2, 0.05);
-      hitbox.userData = { bayCode: bay.bayCode };
+      hitbox.position.set(0, (signY + 0.15) / 2, 0.05);
+      hitbox.userData = { bayCode: bay.bayCode, floor: bay.floor };
       bayGroup.add(hitbox);
-      this.interactiveMeshes.push(hitbox);
 
-      this.proceduralStoreGroup.add(bayGroup);
+      floorGroup.add(bayGroup);
       this.bayGroups.set(bay.bayCode, {
         bay,
+        floor: bay.floor,
         group: bayGroup,
-        highlightMesh,
         floorPad,
-        bodyMeshes,
+        hitbox,
+        deckHeights,
+        width: w,
+        depth: d,
       });
+    });
+
+    // Build shared geometries for each 3D product archetype (origin at bottom y=0 so items rest cleanly on shelf decks!)
+    const makeArchetypeGeometries = () => {
+      const carton = new THREE.BoxGeometry(0.14, 0.27, 0.14);
+      carton.translate(0, 0.135, 0);
+
+      const bottle = new THREE.CylinderGeometry(0.055, 0.072, 0.27, 10);
+      bottle.translate(0, 0.135, 0);
+
+      const box = new THREE.BoxGeometry(0.19, 0.24, 0.12);
+      box.translate(0, 0.12, 0);
+
+      const can = new THREE.CylinderGeometry(0.07, 0.07, 0.16, 12);
+      can.translate(0, 0.08, 0);
+
+      const bag = new THREE.BoxGeometry(0.21, 0.22, 0.16);
+      bag.translate(0, 0.11, 0);
+
+      const produce = new THREE.DodecahedronGeometry(0.105, 0);
+      produce.translate(0, 0.095, 0);
+
+      const bakery = new THREE.CapsuleGeometry(0.055, 0.12, 4, 8);
+      bakery.rotateZ(Math.PI / 2);
+      bakery.translate(0, 0.06, 0);
+
+      const appliance = new THREE.BoxGeometry(0.32, 0.29, 0.24);
+      appliance.translate(0, 0.145, 0);
+
+      return { carton, bottle, box, can, bag, produce, bakery, appliance };
+    };
+
+    const geos = makeArchetypeGeometries();
+    const stockMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.42,
+      metalness: 0.06,
+    });
+
+    ['F1', 'F2'].forEach((floorId) => {
+      const targetFloorGroup = this.floorGroups[floorId];
+      for (const [archName, list] of Object.entries(instanceBuckets[floorId])) {
+        if (!list.length) continue;
+        const instMesh = new THREE.InstancedMesh(geos[archName], stockMat, list.length);
+        instMesh.castShadow = false;
+        instMesh.receiveShadow = true;
+        list.forEach((item, idx) => {
+          instMesh.setMatrixAt(idx, item.matrix);
+          instMesh.setColorAt(idx, item.color);
+        });
+        instMesh.instanceMatrix.needsUpdate = true;
+        if (instMesh.instanceColor) instMesh.instanceColor.needsUpdate = true;
+        targetFloorGroup.add(instMesh);
+      }
     });
   }
 
   _buildCorridorHangingSigns() {
     Object.values(STORE_CONFIG.corridors).forEach((corr) => {
+      const targetFloorGroup = this.floorGroups[corr.floor];
       const signTex = this._createSignTexture({
         width: 600,
         height: 168,
         bg: '#0F172A',
         accent: corr.color,
-        titleAr: corr.nameAr,
+        titleAr: `${corr.nameAr} (${corr.floor})`,
         subtitleAr: corr.subtitleAr,
         badgeText: corr.code,
       });
 
-      // Place two double-sided overhead signs per corridor (Front Z=+3.8 & Rear Z=-3.8)
       [4.2, -4.0].forEach((sz) => {
         const holder = new THREE.Group();
-        holder.position.set(corr.walkX, 3.35, sz);
+        holder.position.set(corr.walkX, 3.32, sz);
 
         const board = new THREE.Mesh(
-          new THREE.BoxGeometry(2.85, 0.8, 0.1),
+          new THREE.BoxGeometry(2.85, 0.78, 0.1),
           new THREE.MeshStandardMaterial({ color: 0x0f172a })
         );
         const frontFace = new THREE.Mesh(
-          new THREE.PlaneGeometry(2.78, 0.76),
+          new THREE.PlaneGeometry(2.78, 0.74),
           new THREE.MeshBasicMaterial({ map: signTex })
         );
         frontFace.position.z = 0.056;
@@ -936,26 +1593,21 @@ export class StoreScene {
         backFace.position.z = -0.056;
         backFace.rotation.y = Math.PI;
 
-        // Thin ceiling suspension wires
         [-1.1, 1.1].forEach((wx) => {
           const wire = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.015, 0.015, 0.9, 6),
+            new THREE.CylinderGeometry(0.015, 0.015, 0.8, 6),
             new THREE.MeshBasicMaterial({ color: 0x94a3b8 })
           );
-          wire.position.set(wx, 0.8, 0);
+          wire.position.set(wx, 0.75, 0);
           holder.add(wire);
         });
 
         holder.add(board, frontFace, backFace);
-        this.proceduralStoreGroup.add(holder);
+        targetFloorGroup.add(holder);
       });
     });
   }
 
-  /**
-   * Optional GLB/GLTF Floor Plan Loader Hook.
-   * Allows importing a custom architectural model from Blender/SketchUp/AutoCAD.
-   */
   loadCustomGLB(url, options = {}) {
     const loader = new GLTFLoader();
     loader.load(
@@ -963,14 +1615,9 @@ export class StoreScene {
       (gltf) => {
         this.customModelGroup.clear();
         const model = gltf.scene;
-        const scale = options.scale ?? 1.0;
-        model.scale.setScalar(scale);
-        if (options.position) {
-          model.position.set(...options.position);
-        }
-        if (options.rotationY) {
-          model.rotation.y = options.rotationY;
-        }
+        model.scale.setScalar(options.scale ?? 1.0);
+        if (options.position) model.position.set(...options.position);
+        if (options.rotationY) model.rotation.y = options.rotationY;
         model.traverse((child) => {
           if (child.isMesh) {
             child.castShadow = true;
@@ -978,26 +1625,34 @@ export class StoreScene {
           }
         });
         this.customModelGroup.add(model);
-        if (options.hideProceduralFixtures && this.proceduralStoreGroup) {
-          this.proceduralStoreGroup.visible = false;
+        if (options.hideProceduralFixtures) {
+          this.floorGroups.F1.visible = false;
+          this.floorGroups.F2.visible = false;
         }
       },
       undefined,
-      (err) => {
-        console.warn('[StoreScene] Failed to load custom GLB floor plan:', url, err);
-      }
+      (err) => console.warn('[StoreScene] Failed to load custom GLB floor plan:', url, err)
     );
   }
 
   /**
-   * Synchronizes selected shopping list items with 3D shelf beacons, bay color highlights,
-   * and projected HTML badges.
-   *
-   * @param {Array<{ product: Object, quantity: number, stopNumber?: number }>} cartEntries
+   * Optional side-panel hover hook so hovering a product row immediately highlights its exact 3D shelf slot!
+   */
+  setHoveredProduct(productOrNull) {
+    if (this.panelHoveredProduct === productOrNull) return;
+    this.panelHoveredProduct = productOrNull;
+    this.updateSelectedItems(Array.from(this.selectedCartMap.values()));
+  }
+
+  /**
+   * Synchronizes selected items, focused product, and hovered shelf slot with:
+   *   - Exact Shelf-Level Glowing Strip (only on the active shelfLevel 1..4!)
+   *   - Exact 3D Slot Outline Frame & Glowing Slot Box at (localCoordinates.x, y, z)
+   *   - Floating Pin directly above that exact shelf height
    */
   updateSelectedItems(cartEntries) {
     this.selectedCartMap.clear();
-    const activeBays = new Map(); // bayCode -> { entries, primaryColor }
+    const activeBays = new Map();
 
     cartEntries.forEach((entry) => {
       this.selectedCartMap.set(entry.product.id, entry);
@@ -1011,102 +1666,191 @@ export class StoreScene {
       activeBays.get(bCode).entries.push(entry);
     });
 
-    // 1. Update 3D bay aura colors
+    const isDark = this.theme === 'dark';
+
+    // 1. Subtle Floor Pad indicators in front of active/hovered bays
     for (const [bayCode, bayData] of this.bayGroups.entries()) {
       const activeInfo = activeBays.get(bayCode);
-      const isHovered = this.hoveredBayCode === bayCode;
+      const isHovered =
+        this.hoveredBayCode === bayCode ||
+        (this.panelHoveredProduct && this.panelHoveredProduct.bayCode === bayCode);
       const isFocused = this.focusedProduct && this.focusedProduct.bayCode === bayCode;
 
-      if (activeInfo || isFocused) {
+      if (isFocused || activeInfo) {
         const hexColor = new THREE.Color(
           isFocused ? '#EA580C' : activeInfo ? activeInfo.color : '#EA580C'
         );
-        bayData.highlightMesh.material.color.copy(hexColor);
-        bayData.highlightMesh.material.opacity = isFocused ? 0.28 : 0.19;
         bayData.floorPad.material.color.copy(hexColor);
-        bayData.floorPad.material.opacity = 0.72;
+        bayData.floorPad.material.opacity = isDark ? 0.85 : 0.72;
       } else if (isHovered) {
-        bayData.highlightMesh.material.color.setHex(0x0ea5e9);
-        bayData.highlightMesh.material.opacity = 0.15;
         bayData.floorPad.material.color.setHex(0x0ea5e9);
-        bayData.floorPad.material.opacity = 0.45;
+        bayData.floorPad.material.opacity = isDark ? 0.65 : 0.48;
       } else {
-        bayData.highlightMesh.material.opacity = 0.0;
         bayData.floorPad.material.opacity = 0.0;
       }
     }
 
-    // 2. Rebuild exact (x, y, z) 3D shelf product beacons
-    this._clearGroup(this.productMarkersGroup);
+    // 2. Rebuild Exact Shelf-Level Highlights & Exact Slot Outline Frames per floor
+    this._clearGroup(this.floorMarkersGroups.F1);
+    this._clearGroup(this.floorMarkersGroups.F2);
     this.animatedPins = [];
 
-    cartEntries.forEach((entry) => {
-      const p = entry.product;
-      const { x, y, z } = p.coordinates;
-      const color = new THREE.Color(p.categoryColor || '#EA580C');
+    const highlightedShelfLevels = new Set(); // "bayCode:level"
 
-      // Glowing shelf product highlight cube at exact (x, y, z)
-      const shelfBeacon = new THREE.Mesh(
-        new THREE.BoxGeometry(0.32, 0.3, 0.32),
-        new THREE.MeshStandardMaterial({
-          color,
-          emissive: color,
-          emissiveIntensity: 0.55,
-          roughness: 0.25,
+    const addExactShelfLevelStrip = (bayCode, shelfLevel, colorHex, isPrimaryFocus = false) => {
+      const key = `${bayCode}:${shelfLevel}`;
+      if (highlightedShelfLevels.has(key) && !isPrimaryFocus) return;
+      highlightedShelfLevels.add(key);
+
+      const bayData = this.bayGroups.get(bayCode);
+      if (!bayData) return;
+
+      const bay = bayData.bay;
+      const targetMarkers = this.floorMarkersGroups[bay.floor];
+      const deckY = bayData.deckHeights[shelfLevel] || STORE_CONFIG.shelfHeights[shelfLevel] || 0.82;
+      const stripColor = new THREE.Color(colorHex);
+
+      // Build strip oriented cleanly along the bay's aisle-facing front edge at exact deckY!
+      const stripHolder = new THREE.Group();
+      stripHolder.position.set(bay.x, 0, bay.z);
+      if (bay.facing === '+X') stripHolder.rotation.y = Math.PI / 2;
+      else if (bay.facing === '-X') stripHolder.rotation.y = -Math.PI / 2;
+
+      // Glowing shelf deck overlay plate on that SINGLE shelf level
+      const deckGlow = new THREE.Mesh(
+        new THREE.BoxGeometry(bayData.width * 0.96, 0.058, bayData.depth * 0.76),
+        new THREE.MeshBasicMaterial({
+          color: stripColor,
+          transparent: true,
+          opacity: isPrimaryFocus ? (isDark ? 0.58 : 0.44) : isDark ? 0.42 : 0.3,
         })
       );
-      shelfBeacon.position.set(x, y, z);
-      this.productMarkersGroup.add(shelfBeacon);
+      deckGlow.position.set(0, deckY + 0.008, 0.05);
+      stripHolder.add(deckGlow);
 
-      // Floating vertical pin above the rack
-      const pinTopY = Math.max(2.55, y + 1.05);
-      const stem = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.025, 0.025, pinTopY - y, 8),
-        new THREE.MeshBasicMaterial({ color })
+      // Crisp bright LED shelf-lip bar along the front edge of that exact shelf level
+      const frontLip = new THREE.Mesh(
+        new THREE.BoxGeometry(bayData.width * 0.98, 0.075, 0.055),
+        new THREE.MeshBasicMaterial({ color: stripColor })
       );
-      stem.position.set(x, y + (pinTopY - y) / 2, z);
-      this.productMarkersGroup.add(stem);
+      frontLip.position.set(0, deckY + 0.01, bayData.depth * 0.43);
+      stripHolder.add(frontLip);
 
-      const orb = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.22, 0),
+      targetMarkers.add(stripHolder);
+    };
+
+    const addExactSlotHighlightAndPin = (product, { isFocused = false, isPreviewOnly = false } = {}) => {
+      const targetMarkers = this.floorMarkersGroups[product.floor || 'F1'];
+      const localPos = product.localCoordinates || product.coordinates;
+      const { x, y, z } = localPos;
+      const colorHex = isFocused
+        ? '#F97316'
+        : isPreviewOnly
+        ? '#0EA5E9'
+        : product.categoryColor || '#10B981';
+      const color = new THREE.Color(colorHex);
+
+      // A. Highlight the exact shelf level strip on the rack
+      addExactShelfLevelStrip(product.bayCode, product.shelfLevel, colorHex, isFocused);
+
+      // B. Exact 3D Product Slot Glowing Box + Crisp Wireframe Outline Frame
+      const slotW = 0.38;
+      const slotH = 0.34;
+      const slotD = 0.36;
+      const boxGeo = new THREE.BoxGeometry(slotW, slotH, slotD);
+
+      const slotAura = new THREE.Mesh(
+        boxGeo,
         new THREE.MeshStandardMaterial({
           color,
           emissive: color,
-          emissiveIntensity: 0.45,
+          emissiveIntensity: isDark ? 0.95 : 0.65,
+          transparent: true,
+          opacity: isFocused ? 0.55 : 0.38,
           roughness: 0.2,
         })
       );
-      orb.position.set(x, pinTopY + 0.16, z);
-      this.productMarkersGroup.add(orb);
-      this.animatedPins.push({ mesh: orb, baseY: pinTopY + 0.16, phase: Math.random() * Math.PI * 2 });
+      slotAura.position.set(x, y + 0.02, z);
+      targetMarkers.add(slotAura);
+
+      const edgesGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(slotW + 0.04, slotH + 0.04, slotD + 0.04));
+      const slotWireframe = new THREE.LineSegments(
+        edgesGeo,
+        new THREE.LineBasicMaterial({ color: isFocused ? 0xffffff : color })
+      );
+      slotWireframe.position.set(x, y + 0.02, z);
+      targetMarkers.add(slotWireframe);
+
+      // C. Vertical Stem & Floating Pin anchored directly to this exact shelf slot height
+      const pinTopY = isFocused ? y + 0.72 : Math.max(2.5, y + 0.95);
+      const stemH = Math.max(0.25, pinTopY - y);
+      const stem = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.022, 0.022, stemH, 8),
+        new THREE.MeshBasicMaterial({ color })
+      );
+      stem.position.set(x, y + stemH / 2, z);
+      targetMarkers.add(stem);
+
+      const orb = new THREE.Mesh(
+        new THREE.OctahedronGeometry(isFocused ? 0.24 : 0.2, 0),
+        new THREE.MeshStandardMaterial({
+          color,
+          emissive: color,
+          emissiveIntensity: isDark ? 0.85 : 0.5,
+          roughness: 0.2,
+        })
+      );
+      orb.position.set(x, pinTopY + 0.14, z);
+      targetMarkers.add(orb);
+      this.animatedPins.push({
+        mesh: orb,
+        baseY: pinTopY + 0.14,
+        phase: (product.bayNum || 1) * 0.7,
+      });
+    };
+
+    // Render selected cart/route items
+    cartEntries.forEach((entry) => {
+      const isFocused = this.focusedProduct && this.focusedProduct.id === entry.product.id;
+      addExactSlotHighlightAndPin(entry.product, { isFocused });
     });
 
-    // Also show a spotlight beacon if user focused a product not yet in cart
+    // Render focused product even if not yet selected
     if (this.focusedProduct && !this.selectedCartMap.has(this.focusedProduct.id)) {
-      const fp = this.focusedProduct;
-      const { x, y, z } = fp.coordinates;
-      const focusOrb = new THREE.Mesh(
-        new THREE.SphereGeometry(0.24, 16, 16),
-        new THREE.MeshBasicMaterial({ color: 0xea580c })
-      );
-      focusOrb.position.set(x, y, z);
-      this.productMarkersGroup.add(focusOrb);
-      this.animatedPins.push({ mesh: focusOrb, baseY: y, phase: 0 });
+      addExactSlotHighlightAndPin(this.focusedProduct, { isFocused: true, isPreviewOnly: true });
+    }
+
+    // Render panel-hovered product preview
+    if (
+      this.panelHoveredProduct &&
+      !this.selectedCartMap.has(this.panelHoveredProduct.id) &&
+      (!this.focusedProduct || this.focusedProduct.id !== this.panelHoveredProduct.id)
+    ) {
+      addExactSlotHighlightAndPin(this.panelHoveredProduct, { isPreviewOnly: true });
+    }
+
+    // Render 3D pointer-hovered exact shelf level strip!
+    if (this.hoveredBayCode && this.hoveredShelfLevel) {
+      addExactShelfLevelStrip(this.hoveredBayCode, this.hoveredShelfLevel, '#0EA5E9', false);
     }
 
     this._rebuildHTMLOverlays();
   }
 
   /**
-   * Renders the animated glowing floor path from Entrance through each selected stop to Checkout.
-   *
-   * @param {Object|null} routeData - output from buildOptimalShoppingRoute()
+   * Renders the animated glowing floor path across Floor 1, Floor 2, and Vertical Connectors!
    */
   drawWayfindingRoute(routeData) {
-    this._clearGroup(this.routeGroup);
-    this.activeRouteTexture = null;
+    this._clearGroup(this.floorRouteGroups.F1);
+    this._clearGroup(this.floorRouteGroups.F2);
+    this._clearGroup(this.verticalRouteGroup);
+    this.activeRouteTextures = [];
+    this.lastRouteData = routeData;
 
-    if (!routeData || !routeData.polyline || routeData.polyline.length < 2) {
+    const hasF1Segs = routeData?.floorSegments?.F1?.length > 0;
+    const hasF2Segs = routeData?.floorSegments?.F2?.length > 0;
+
+    if (!routeData || (!hasF1Segs && !hasF2Segs)) {
       this.routeActive = false;
       this._rebuildHTMLOverlays();
       return;
@@ -1114,42 +1858,52 @@ export class StoreScene {
 
     this.routeActive = true;
     this.lastRouteStops = routeData.stops || [];
+    const isDark = this.theme === 'dark';
 
-    const pts3D = routeData.polyline.map((pt) => new THREE.Vector3(pt.x, 0.055, pt.z));
-    const curve = new THREE.CatmullRomCurve3(pts3D, false, 'catmullrom', 0.12);
-    const totalLen = curve.getLength();
-    const tubularSegments = Math.max(80, Math.round(totalLen * 7));
+    const buildFloorSegmentTube = (targetGroup, points, isReturnCheckout = false) => {
+      if (!points || points.length < 2) return;
+      const pts3D = points.map((pt) => new THREE.Vector3(pt.x, 0.055, pt.z));
+      const curve = new THREE.CatmullRomCurve3(pts3D, false, 'catmullrom', 0.12);
+      const totalLen = curve.getLength();
+      const tubularSegments = Math.max(48, Math.round(totalLen * 7));
 
-    // 1. Wide soft outer emerald glow aura on floor
-    const glowTubeGeo = new THREE.TubeGeometry(curve, tubularSegments, 0.28, 8, false);
-    glowTubeGeo.scale(1, 0.09, 1);
-    const glowMat = new THREE.MeshBasicMaterial({
-      color: 0x10b981,
-      transparent: true,
-      opacity: 0.34,
-      depthWrite: false,
+      const glowTubeGeo = new THREE.TubeGeometry(curve, tubularSegments, 0.3, 8, false);
+      glowTubeGeo.scale(1, 0.09, 1);
+      const glowMat = new THREE.MeshBasicMaterial({
+        color: isReturnCheckout ? 0xf59e0b : 0x10b981,
+        transparent: true,
+        opacity: isDark ? 0.56 : 0.36,
+        depthWrite: false,
+      });
+      const glowMesh = new THREE.Mesh(glowTubeGeo, glowMat);
+      glowMesh.position.y = 0.025;
+      targetGroup.add(glowMesh);
+
+      const chevronTex = this._createAnimatedChevronTexture(isReturnCheckout);
+      chevronTex.repeat.set(Math.max(4, totalLen * 0.95), 1);
+      this.activeRouteTextures.push(chevronTex);
+
+      const coreTubeGeo = new THREE.TubeGeometry(curve, tubularSegments, 0.155, 8, false);
+      coreTubeGeo.scale(1, 0.12, 1);
+      const coreMesh = new THREE.Mesh(
+        coreTubeGeo,
+        new THREE.MeshBasicMaterial({ map: chevronTex, transparent: true })
+      );
+      coreMesh.position.y = 0.048;
+      targetGroup.add(coreMesh);
+    };
+
+    // 1. Render F1 & F2 floor walkway route ribbons
+    (routeData.floorSegments.F1 || []).forEach((seg) => {
+      buildFloorSegmentTube(this.floorRouteGroups.F1, seg.points, seg.phase === 'f1-checkout');
     });
-    const glowMesh = new THREE.Mesh(glowTubeGeo, glowMat);
-    glowMesh.position.y = 0.025;
-    this.routeGroup.add(glowMesh);
-
-    // 2. Animated directional chevron ribbon along the center of the path
-    const chevronTex = this._createAnimatedChevronTexture();
-    chevronTex.repeat.set(Math.max(6, totalLen * 0.95), 1);
-    this.activeRouteTexture = chevronTex;
-
-    const coreTubeGeo = new THREE.TubeGeometry(curve, tubularSegments, 0.15, 8, false);
-    coreTubeGeo.scale(1, 0.12, 1);
-    const coreMat = new THREE.MeshBasicMaterial({
-      map: chevronTex,
-      transparent: true,
+    (routeData.floorSegments.F2 || []).forEach((seg) => {
+      buildFloorSegmentTube(this.floorRouteGroups.F2, seg.points, false);
     });
-    const coreMesh = new THREE.Mesh(coreTubeGeo, coreMat);
-    coreMesh.position.y = 0.045;
-    this.routeGroup.add(coreMesh);
 
-    // 3. Numbered 3D Stop Medallions on the floor + connector line to rack
+    // 2. Numbered 3D Stop Medallions on each stop's respective floor + leader line right up to the exact shelf level!
     (routeData.stops || []).forEach((stop) => {
+      const targetGroup = this.floorRouteGroups[stop.floor || 'F1'];
       const { x, z } = stop.walkPoint;
 
       const stopDiscTex = this._createSignTexture({
@@ -1167,77 +1921,124 @@ export class StoreScene {
       );
       disc.rotation.x = -Math.PI / 2;
       disc.position.set(x, 0.082, z);
-      this.routeGroup.add(disc);
+      targetGroup.add(disc);
 
       const outerRing = new THREE.Mesh(
-        new THREE.RingGeometry(0.48, 0.62, 28),
+        new THREE.RingGeometry(0.48, 0.63, 28),
         new THREE.MeshBasicMaterial({
           color: 0xf97316,
           side: THREE.DoubleSide,
           transparent: true,
-          opacity: 0.85,
+          opacity: 0.9,
         })
       );
       outerRing.rotation.x = -Math.PI / 2;
       outerRing.position.set(x, 0.078, z);
-      this.routeGroup.add(outerRing);
+      targetGroup.add(outerRing);
 
-      // Dashed floor link from aisle standing stop into the exact bay shelf
+      // Leader line from walkway stop medallion into the exact shelf slot height
+      const rx = stop.rackPosition.x;
+      const ry = stop.rackPosition.y;
+      const rz = stop.rackPosition.z;
       const linkPts = [
         new THREE.Vector3(x, 0.08, z),
-        new THREE.Vector3(stop.rackPosition.x, 0.08, stop.rackPosition.z),
-        new THREE.Vector3(stop.rackPosition.x, stop.rackPosition.y, stop.rackPosition.z),
+        new THREE.Vector3(rx, 0.08, rz),
+        new THREE.Vector3(rx, ry, rz),
       ];
-      const linkGeo = new THREE.BufferGeometry().setFromPoints(linkPts);
       const linkLine = new THREE.Line(
-        linkGeo,
-        new THREE.LineBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.85 })
+        new THREE.BufferGeometry().setFromPoints(linkPts),
+        new THREE.LineBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.9 })
       );
-      this.routeGroup.add(linkLine);
+      targetGroup.add(linkLine);
     });
 
-    // 4. Final Checkout Destination Medallion at end of route
-    const endPt = routeData.polyline[routeData.polyline.length - 1];
-    if (endPt) {
-      const finishTex = this._createSignTexture({
-        width: 160,
-        height: 160,
-        bg: '#059669',
-        accent: '#FFFFFF',
-        titleAr: '✓',
-        borderRadius: 80,
-      });
-      const finishDisc = new THREE.Mesh(
-        new THREE.CircleGeometry(0.52, 28),
-        new THREE.MeshBasicMaterial({ map: finishTex })
-      );
-      finishDisc.rotation.x = -Math.PI / 2;
-      finishDisc.position.set(endPt.x, 0.085, endPt.z);
-      this.routeGroup.add(finishDisc);
+    // 3. Final Destination Medallion (Checkout on F1 in Cart mode, or Final Stop in Route-Only mode)
+    if (routeData.includeCheckout) {
+      const f1Segs = routeData.floorSegments.F1 || [];
+      const lastSeg = f1Segs[f1Segs.length - 1];
+      const endPt = lastSeg?.points?.[lastSeg.points.length - 1];
+      if (endPt) {
+        const finishTex = this._createSignTexture({
+          width: 160,
+          height: 160,
+          bg: '#059669',
+          accent: '#FFFFFF',
+          titleAr: '✓',
+          borderRadius: 80,
+        });
+        const finishDisc = new THREE.Mesh(
+          new THREE.CircleGeometry(0.52, 28),
+          new THREE.MeshBasicMaterial({ map: finishTex })
+        );
+        finishDisc.rotation.x = -Math.PI / 2;
+        finishDisc.position.set(endPt.x, 0.085, endPt.z);
+        this.floorRouteGroups.F1.add(finishDisc);
+      }
+    }
+
+    // 4. Build 3D Vertical Escalator / Elevator Route Connector Tubes
+    this._rebuildVerticalRouteTubes(this.currentF2Y);
+
+    // If route spans both floors and user is on F1, switch automatically to Dual-Floor ('BOTH') so whole multi-floor path is visible!
+    if (routeData.requiresF2 && this.floorView === 'F1') {
+      const targetMode = routeData.spansBothFloors ? 'BOTH' : 'F2';
+      this.setFloorView(targetMode, { flyCamera: false });
+      this.onFloorChange(targetMode);
     }
 
     this._rebuildHTMLOverlays();
   }
 
+  _rebuildVerticalRouteTubes(f2Y) {
+    this._clearGroup(this.verticalRouteGroup);
+    if (!this.routeActive || !this.lastRouteData?.verticalTransfers?.length) return;
+
+    this.lastRouteData.verticalTransfers.forEach((tr) => {
+      const isUp = tr.direction === 'up';
+      const y1 = isUp ? 0.08 : f2Y + 0.08;
+      const y2 = isUp ? f2Y + 0.08 : 0.08;
+
+      const pts = [
+        new THREE.Vector3(tr.fromPt.x, y1, tr.fromPt.z),
+        new THREE.Vector3(tr.visualFromXZ.x, y1 + (isUp ? 0.05 : -0.05), tr.visualFromXZ.z),
+        new THREE.Vector3(tr.visualToXZ.x, y2 + (isUp ? -0.05 : 0.05), tr.visualToXZ.z),
+        new THREE.Vector3(tr.toPt.x, y2, tr.toPt.z),
+      ];
+
+      const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.15);
+      const chevronTex = this._createAnimatedChevronTexture(!isUp);
+      chevronTex.repeat.set(Math.max(5, curve.getLength() * 0.9), 1);
+      this.activeRouteTextures.push(chevronTex);
+
+      const tube = new THREE.Mesh(
+        new THREE.TubeGeometry(curve, 36, 0.13, 8, false),
+        new THREE.MeshBasicMaterial({ map: chevronTex, transparent: true })
+      );
+      this.verticalRouteGroup.add(tube);
+    });
+  }
+
   clearWayfindingRoute() {
-    this._clearGroup(this.routeGroup);
-    this.activeRouteTexture = null;
+    this._clearGroup(this.floorRouteGroups.F1);
+    this._clearGroup(this.floorRouteGroups.F2);
+    this._clearGroup(this.verticalRouteGroup);
+    this.activeRouteTextures = [];
     this.routeActive = false;
+    this.lastRouteData = null;
     this.lastRouteStops = [];
     this._rebuildHTMLOverlays();
   }
 
-  _createAnimatedChevronTexture() {
+  _createAnimatedChevronTexture(isAmber = false) {
     const canvas = document.createElement('canvas');
     canvas.width = 128;
     canvas.height = 64;
     const ctx = canvas.getContext('2d');
 
-    ctx.fillStyle = '#059669';
+    ctx.fillStyle = isAmber ? '#D97706' : '#059669';
     ctx.fillRect(0, 0, 128, 64);
 
-    // Bright forward-pointing arrow chevron
-    ctx.fillStyle = '#A7F3D0';
+    ctx.fillStyle = isAmber ? '#FEF3C7' : '#A7F3D0';
     ctx.beginPath();
     ctx.moveTo(22, 8);
     ctx.lineTo(58, 8);
@@ -1255,47 +2056,69 @@ export class StoreScene {
     return tex;
   }
 
-  /**
-   * Builds crisp projected HTML labels (Landmarks + Active Stops / Selected Shelves + Hover/Focus Tooltip).
-   */
+  _isFloorVisibleForLabels(floorId) {
+    if (this.floorView === 'BOTH') return true;
+    return this.floorView === floorId;
+  }
+
   _rebuildHTMLOverlays() {
     if (!this.overlayContainer) return;
     this.overlayContainer.innerHTML = '';
     this.projectedLabels = [];
 
-    const addLabel = (worldVec, htmlContent, className) => {
+    const addLabel = (floorId, localVec, htmlContent, className) => {
+      if (floorId !== 'SHARED' && !this._isFloorVisibleForLabels(floorId)) return;
       const el = document.createElement('div');
       el.className = `map-label-3d ${className}`;
       el.innerHTML = htmlContent;
       this.overlayContainer.appendChild(el);
-      this.projectedLabels.push({ el, worldPos: worldVec });
+      this.projectedLabels.push({ el, floorId, localPos: localVec });
     };
 
-    // 1. Always-visible Entrance ("أنت هنا") landmark pill
+    // 1. Entrance Landmark on F1
     addLabel(
+      'F1',
       new THREE.Vector3(11.0, 2.0, 10.2),
-      `<span class="lbl-dot dot-green"></span><span>البداية · المدخل</span>`,
+      `<span class="lbl-dot dot-green"></span><span>البداية · المدخل (F1)</span>`,
       'lbl-landmark'
     );
 
-    // 1b. When route is active, highlight the Checkout finish destination clearly!
-    if (this.routeActive) {
+    // 1b. Checkout Finish Landmark (only when route includes checkout in Cart Mode!)
+    if (this.routeActive && this.lastRouteData?.includeCheckout) {
       addLabel(
+        'F1',
         new THREE.Vector3(-4.8, 2.3, 9.6),
-        `<span>🏁 النهاية · الكاشير</span>`,
+        `<span>🏁 النهاية · الكاشير (F1)</span>`,
         'lbl-landmark lbl-checkout-end'
       );
     }
 
-    // 2. Focused Product Tooltip (pure wayfinding location, no price clutter)
+    // 1c. Escalator Vertical Transfer Pill when route uses F2
+    if (this.routeActive && this.lastRouteData?.verticalTransfers?.length) {
+      const upTr = this.lastRouteData.verticalTransfers.find((t) => t.direction === 'up');
+      if (upTr) {
+        addLabel(
+          'F1',
+          new THREE.Vector3(upTr.visualFromXZ.x, 2.4, upTr.visualFromXZ.z),
+          `<span>${upTr.shortAr} للدور التاني (F2)</span>`,
+          'lbl-landmark lbl-transfer-pill'
+        );
+      }
+    }
+
+    // 2. Focused Product Tooltip (positioned right above its exact shelf level!)
     if (this.focusedProduct) {
       const fp = this.focusedProduct;
       const inCart = this.selectedCartMap.get(fp.id);
-      const stopTxt = inCart?.stopNumber ? `الخطوة رقم #${inCart.stopNumber} على مسارك` : fp.zoneAr;
+      const stopTxt = inCart?.stopNumber
+        ? `المحطة رقم #${inCart.stopNumber} على مسارك`
+        : `${fp.floorLabelAr} · ${fp.zoneAr}`;
+      const lp = fp.localCoordinates || fp.coordinates;
       addLabel(
-        new THREE.Vector3(fp.coordinates.x, fp.coordinates.y + 1.25, fp.coordinates.z),
+        fp.floor,
+        new THREE.Vector3(lp.x, lp.y + 0.95, lp.z),
         `<div class="lbl-focus-card">
-          <div class="lbl-focus-code">${fp.locationLabelAr} · ${fp.shelfLabelAr}</div>
+          <div class="lbl-focus-code">${fp.fullLocationAr}</div>
           <div class="lbl-focus-title">${fp.icon} ${fp.nameAr}</div>
           <div class="lbl-focus-meta">${stopTxt}</div>
         </div>`,
@@ -1303,17 +2126,19 @@ export class StoreScene {
       );
     }
 
-    // 3. Hovered Bay Label (when hovering over any of the 64 bays in 3D)
+    // 3. Hovered Bay & Exact Shelf Level Tooltip
     if (
       this.hoveredBayCode &&
       (!this.focusedProduct || this.focusedProduct.bayCode !== this.hoveredBayCode)
     ) {
       const bayInfo = BAY_REGISTRY[this.hoveredBayCode];
       if (bayInfo) {
+        const shelfHint = this.hoveredShelfLevel ? ` · رف ${this.hoveredShelfLevel}` : '';
         addLabel(
+          bayInfo.floor,
           new THREE.Vector3(bayInfo.x, 2.65, bayInfo.z),
           `<div class="lbl-hover-pill">
-            <strong>${bayInfo.labelAr}</strong>
+            <strong>${bayInfo.labelAr}${shelfHint}</strong>
             <span>${bayInfo.zoneAr}</span>
           </div>`,
           'lbl-hover'
@@ -1321,39 +2146,40 @@ export class StoreScene {
       }
     }
 
-    // 4. Route Stop Badges or Selected Cart Shelf Badges
+    // 4. Route Stop Badges OR Selected Shelf Pins
     if (this.routeActive && this.lastRouteStops?.length) {
       this.lastRouteStops.forEach((stop) => {
         if (this.focusedProduct && this.focusedProduct.bayCode === stop.bayCode) return;
         const firstItem = stop.items[0]?.product;
         const extraCount = stop.items.length > 1 ? ` +${stop.items.length - 1}` : '';
+        const shelfTag = firstItem ? ` · رف ${firstItem.shelfLevel}` : '';
         addLabel(
+          stop.floor,
           new THREE.Vector3(stop.rackPosition.x, 2.75, stop.rackPosition.z),
           `<div class="lbl-stop-badge">
             <span class="stop-num">${stop.stopNumber}</span>
-            <span class="stop-txt">${stop.bayCode} · ${firstItem ? firstItem.icon : ''}${extraCount}</span>
+            <span class="stop-txt">${stop.floor}·${stop.bayCode}${shelfTag} ${
+            firstItem ? firstItem.icon : ''
+          }${extraCount}</span>
           </div>`,
           'lbl-stop'
         );
       });
     } else {
-      // Show compact pin badges for cart bays even before confirming route
       const seenBays = new Set();
       for (const entry of this.selectedCartMap.values()) {
-        const bCode = entry.product.bayCode;
-        if (seenBays.has(bCode)) continue;
-        if (this.focusedProduct && this.focusedProduct.bayCode === bCode) continue;
-        seenBays.add(bCode);
+        const p = entry.product;
+        if (seenBays.has(p.bayCode)) continue;
+        if (this.focusedProduct && this.focusedProduct.bayCode === p.bayCode) continue;
+        seenBays.add(p.bayCode);
+        const lp = p.localCoordinates || p.coordinates;
 
         addLabel(
-          new THREE.Vector3(
-            entry.product.coordinates.x,
-            2.7,
-            entry.product.coordinates.z
-          ),
-          `<div class="lbl-cart-pin" style="--pin-color:${entry.product.categoryColor}">
-            <span>${entry.product.icon}</span>
-            <strong>${bCode}</strong>
+          p.floor,
+          new THREE.Vector3(lp.x, Math.max(2.6, lp.y + 1.05), lp.z),
+          `<div class="lbl-cart-pin" style="--pin-color:${p.categoryColor}">
+            <span>${p.icon}</span>
+            <strong>${p.floor}·${p.bayCode}·رف${p.shelfLevel}</strong>
           </div>`,
           'lbl-cart'
         );
@@ -1368,10 +2194,12 @@ export class StoreScene {
     const tempV = new THREE.Vector3();
 
     for (const item of this.projectedLabels) {
-      tempV.copy(item.worldPos);
+      tempV.copy(item.localPos);
+      if (item.floorId === 'F2') {
+        tempV.y += this.currentF2Y;
+      }
       tempV.project(this.camera);
 
-      // Hide if behind camera frustum
       if (tempV.z > 1.0 || tempV.z < -1.0) {
         item.el.style.display = 'none';
         continue;
@@ -1380,7 +2208,7 @@ export class StoreScene {
       const x = (tempV.x * 0.5 + 0.5) * width;
       const y = (-tempV.y * 0.5 + 0.5) * height;
 
-      if (x < -80 || x > width + 80 || y < 24 || y > height - 28) {
+      if (x < -80 || x > width + 80 || y < 20 || y > height - 24) {
         item.el.style.display = 'none';
         continue;
       }
@@ -1391,10 +2219,19 @@ export class StoreScene {
   }
 
   /**
-   * Smoothly flies the camera to a specific product's exact 3D shelf rack!
+   * Automatically switches floor view if needed and flies the camera smoothly
+   * to focus on the exact floor, aisle side, bay, and shelf level height!
    */
   flyToProduct(product, currentCartEntries = null) {
     if (!product) return;
+
+    // Auto-switch floor view if product is on a currently hidden floor
+    const prodFloor = product.floor || 'F1';
+    if (this.floorView !== 'BOTH' && this.floorView !== prodFloor) {
+      this.setFloorView(prodFloor, { flyCamera: false });
+      this.onFloorChange(prodFloor);
+    }
+
     this.focusedProduct = product;
     if (currentCartEntries) {
       this.updateSelectedItems(currentCartEntries);
@@ -1402,38 +2239,49 @@ export class StoreScene {
       this.updateSelectedItems(Array.from(this.selectedCartMap.values()));
     }
 
-    const { x, y, z } = product.coordinates;
-    // Position camera inside the facing corridor at a comfortable angled retail view
+    const lp = product.localCoordinates || product.coordinates;
+    const floorOffsetY = prodFloor === 'F2' ? this.targetF2Y : 0;
+    const worldX = lp.x;
+    const worldY = floorOffsetY + lp.y;
+    const worldZ = lp.z;
+
     let camOffsetX = 0;
-    let camOffsetZ = 4.6;
+    let camOffsetZ = 4.2;
 
     if (product.facing === '+X') {
-      camOffsetX = 5.4;
-      camOffsetZ = 3.6;
+      camOffsetX = 4.8;
+      camOffsetZ = 3.2;
     } else if (product.facing === '-X') {
-      camOffsetX = -5.4;
-      camOffsetZ = 3.6;
+      camOffsetX = -4.8;
+      camOffsetZ = 3.2;
     } else if (product.facing === '+Z') {
-      camOffsetX = 1.6;
-      camOffsetZ = 6.0;
+      camOffsetX = 1.4;
+      camOffsetZ = 5.4;
     }
 
     this._tweenCamera(
-      new THREE.Vector3(x + camOffsetX, Math.max(5.6, y + 4.4), z + camOffsetZ),
-      new THREE.Vector3(x, y + 0.25, z),
+      new THREE.Vector3(worldX + camOffsetX, worldY + 3.1, worldZ + camOffsetZ),
+      new THREE.Vector3(worldX, worldY + 0.1, worldZ),
       850
     );
   }
 
-  /**
-   * Smoothly flies camera to one of the named presets ('overview', 'entrance', 'checkout', 'reset').
-   */
   flyToPreset(presetId) {
-    const preset = STORE_CONFIG.cameraPresets[presetId] || STORE_CONFIG.cameraPresets.reset;
-    if (presetId === 'reset' || presetId === 'overview') {
+    let resolvedId = presetId;
+    if (presetId === 'overview' || presetId === 'reset') {
+      if (this.floorView === 'F2') resolvedId = 'overviewF2';
+      else if (this.floorView === 'BOTH') resolvedId = 'overviewBoth';
+    } else if ((presetId === 'entrance' || presetId === 'checkout') && this.floorView === 'F2') {
+      this.setFloorView('F1', { flyCamera: false });
+      this.onFloorChange('F1');
+    }
+
+    const preset = STORE_CONFIG.cameraPresets[resolvedId] || STORE_CONFIG.cameraPresets.reset;
+    if (presetId === 'reset' || presetId === 'overview' || presetId === 'overviewF2' || presetId === 'overviewBoth') {
       this.focusedProduct = null;
       this.updateSelectedItems(Array.from(this.selectedCartMap.values()));
     }
+
     this._tweenCamera(
       new THREE.Vector3(preset.position.x, preset.position.y, preset.position.z),
       new THREE.Vector3(preset.target.x, preset.target.y, preset.target.z),
@@ -1441,9 +2289,6 @@ export class StoreScene {
     );
   }
 
-  /**
-   * Touch-friendly smooth zoom step (+1 zoom in, -1 zoom out).
-   */
   zoomStep(direction = 1) {
     const offset = new THREE.Vector3().subVectors(this.camera.position, this.controls.target);
     const factor = direction > 0 ? 0.78 : 1.26;
@@ -1466,6 +2311,27 @@ export class StoreScene {
       startTime: performance.now(),
       duration: durationMs,
     };
+  }
+
+  /**
+   * Resolves which shelf level (1..4) was hit on a 3D rack based on local hit Y coordinate.
+   */
+  _resolveHitShelfLevel(bayCode, worldHitY) {
+    const bayData = this.bayGroups.get(bayCode);
+    if (!bayData) return 2;
+    const floorY = bayData.floor === 'F2' ? this.currentF2Y : 0;
+    const localY = Math.max(0, worldHitY - floorY);
+    const decks = bayData.deckHeights;
+    let bestLvl = 1;
+    let bestDiff = Infinity;
+    for (const lvl of [1, 2, 3, 4]) {
+      const diff = Math.abs(localY - (decks[lvl] + 0.12));
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestLvl = lvl;
+      }
+    }
+    return bestLvl;
   }
 
   _bindEvents() {
@@ -1498,9 +2364,12 @@ export class StoreScene {
       this.raycaster.setFromCamera(this.pointerNDC, this.camera);
       const hits = this.raycaster.intersectObjects(this.interactiveMeshes, false);
       const nextBay = hits.length > 0 ? hits[0].object.userData.bayCode : null;
+      const nextShelf =
+        hits.length > 0 && nextBay ? this._resolveHitShelfLevel(nextBay, hits[0].point.y) : null;
 
-      if (nextBay !== this.hoveredBayCode) {
+      if (nextBay !== this.hoveredBayCode || nextShelf !== this.hoveredShelfLevel) {
         this.hoveredBayCode = nextBay;
+        this.hoveredShelfLevel = nextShelf;
         canvas.style.cursor = nextBay ? 'pointer' : 'grab';
         this.updateSelectedItems(Array.from(this.selectedCartMap.values()));
       }
@@ -1511,7 +2380,7 @@ export class StoreScene {
         e.clientX - this.pointerDownPos.x,
         e.clientY - this.pointerDownPos.y
       );
-      if (moved > 8) return; // Drag/orbit gesture, not a tap
+      if (moved > 8) return;
 
       const rect = canvas.getBoundingClientRect();
       this.pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -1521,7 +2390,8 @@ export class StoreScene {
       const hits = this.raycaster.intersectObjects(this.interactiveMeshes, false);
       if (hits.length > 0) {
         const bayCode = hits[0].object.userData.bayCode;
-        if (bayCode) this.onBaySelect(bayCode);
+        const shelfLvl = this._resolveHitShelfLevel(bayCode, hits[0].point.y);
+        if (bayCode) this.onBaySelect(bayCode, shelfLvl);
       }
     });
   }
@@ -1529,11 +2399,14 @@ export class StoreScene {
   _clearGroup(group) {
     while (group.children.length > 0) {
       const child = group.children.pop();
+      if (child.children && child.children.length > 0) {
+        this._clearGroup(child);
+      }
       if (child.geometry) child.geometry.dispose();
       if (child.material) {
         if (Array.isArray(child.material)) {
-          child.material.forEach((m) => m.dispose());
-        } else {
+          child.material.forEach((mat) => mat.dispose());
+        } else if (!Object.values(this.themeMaterials).includes(child.material)) {
           child.material.dispose();
         }
       }
@@ -1546,13 +2419,23 @@ export class StoreScene {
 
     const elapsed = this.clock.getElapsedTime();
 
-    // 1. Camera smooth easing
+    // 1. Smoothly transition Floor 2 elevation between Standard (4.8m) and Exploded Dual-Floor (9.2m)
+    if (Math.abs(this.currentF2Y - this.targetF2Y) > 0.01) {
+      this.currentF2Y += (this.targetF2Y - this.currentF2Y) * 0.14;
+      if (Math.abs(this.currentF2Y - this.targetF2Y) <= 0.01) {
+        this.currentF2Y = this.targetF2Y;
+      }
+      this.floorGroups.F2.position.y = this.currentF2Y;
+      this._rebuildVerticalConnectors(this.currentF2Y);
+      this._rebuildVerticalRouteTubes(this.currentF2Y);
+    }
+
+    // 2. Smooth camera easing
     if (this.cameraTween) {
       const t = Math.min(
         1,
         (performance.now() - this.cameraTween.startTime) / this.cameraTween.duration
       );
-      // Cubic ease out
       const ease = 1 - Math.pow(1 - t, 3);
       this.camera.position.lerpVectors(this.cameraTween.startPos, this.cameraTween.endPos, ease);
       this.controls.target.lerpVectors(
@@ -1565,24 +2448,30 @@ export class StoreScene {
 
     this.controls.update();
 
-    // 2. Pulse "You Are Here" entrance beacon
+    // 3. Pulse "You Are Here" entrance beacon
     if (this.youAreHereRing) {
       const s = 1 + Math.sin(elapsed * 3.0) * 0.16;
       this.youAreHereRing.scale.set(s, s, 1);
-      this.youAreHereRing.material.opacity = 0.78 - Math.sin(elapsed * 3.0) * 0.25;
+      this.youAreHereRing.material.opacity = 0.8 - Math.sin(elapsed * 3.0) * 0.25;
     }
 
-    // 3. Animate floating 3D pins above selected shelves
+    // 4. Gentle elevator cabin animation between F1 and F2
+    if (this.elevatorCabinMesh) {
+      const travel = (Math.sin(elapsed * 0.65) * 0.5 + 0.5) * this.currentF2Y;
+      this.elevatorCabinMesh.position.y = 1.15 + travel;
+    }
+
+    // 5. Animate floating 3D pins above active shelf slots
     if (this.animatedPins) {
       for (const p of this.animatedPins) {
-        p.mesh.position.y = p.baseY + Math.sin(elapsed * 3.4 + p.phase) * 0.1;
+        p.mesh.position.y = p.baseY + Math.sin(elapsed * 3.4 + p.phase) * 0.09;
         p.mesh.rotation.y = elapsed * 1.6;
       }
     }
 
-    // 4. Scroll directional wayfinding chevrons forward along the route
-    if (this.activeRouteTexture) {
-      this.activeRouteTexture.offset.x = -elapsed * 1.35;
+    // 6. Scroll directional wayfinding chevrons forward along all floor & escalator route tubes
+    for (const tex of this.activeRouteTextures) {
+      tex.offset.x = -elapsed * 1.35;
     }
 
     this.renderer.render(this.scene, this.camera);
