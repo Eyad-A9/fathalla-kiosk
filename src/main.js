@@ -1,21 +1,36 @@
 /**
  * Fathalla Market 3D Two-Floor Wayfinding Kiosk — Main Application Controller
  *
- * Orchestrates:
- *   1. Dual Mode Selector: Cart Mode ("سلة التسوق") vs Route-Only Mode ("المسار فقط") with seamless state preservation.
- *   2. Light / Dark Mode Theme toggle ("الوضع الفاتح" / "الوضع الليلي") synced across CSS + Three.js + localStorage.
- *   3. Multi-Floor Controls: Floor 1 (F1), Floor 2 (F2), and Dual-Floor Exploded View (عرض الدورين).
- *   4. True Fastest-Path Multi-Floor Routing (A* + 2-Opt) + High-Res Offline 2D Blueprint Image Modal.
+ * Implements:
+ *   1. `unslop` production UI craft (line icons, tabular Western digits, <bdi> isolation, quiet chrome).
+ *   2. Search Bar "الأكثر مبيعاً" (Best Sellers) quick-tap suggestions when empty/focused.
+ *   3. Route View ("عرض المسار") Large Visual Product Cards strictly grouped by department in exact order.
+ *   4. Strict Floor Isolation (F1 only, F2 only, or explicit BOTH).
+ *   5. Top-bar "الكاشير" button in Route Mode highlighting Cashier & drawing the Reserved Blue Cashier route.
+ *   6. Department color-coded routes (strictly non-blue) + Reserved Blue (#2563EB) exclusively for Cashier.
  */
 
-import { STORE_CONFIG, CATEGORIES, BAY_REGISTRY } from './data/storeLayout.js';
+import {
+  STORE_CONFIG,
+  CATEGORIES,
+  CATEGORY_MAP,
+  BAY_REGISTRY,
+  CASHIER_ROUTE_COLOR,
+  resolveDepartmentRouteColors,
+} from './data/storeLayout.js';
 import { PRODUCT_CATALOG, PRODUCT_BY_ID } from './data/catalog.js';
 import { buildOptimalShoppingRoute } from './three/PathPlanner.js';
 import { StoreScene } from './three/StoreScene.js';
 import { ReceiptModal } from './ui/ReceiptModal.js';
+import { uiIcon, renderProductVisualSVG } from './utils/productVisuals.js';
 
 const STORAGE_THEME_KEY = 'fathalla_kiosk_theme';
 const STORAGE_MODE_KEY = 'fathalla_kiosk_mode';
+
+const NUM_FMT = new Intl.NumberFormat('ar-EG-u-nu-latn');
+export function formatNumber(n) {
+  return NUM_FMT.format(Math.round(Number(n) || 0));
+}
 
 class FathallaKioskApp {
   constructor() {
@@ -23,16 +38,19 @@ class FathallaKioskApp {
     this.appMode = this._loadStoredPref(STORAGE_MODE_KEY, 'cart', ['cart', 'route']);
 
     this.searchQuery = '';
+    this.searchFocused = false;
     this.activeCategory = 'all';
     this.activeCatalogFloor = 'ALL'; // 'ALL' | 'F1' | 'F2'
     this.floorView = 'F1'; // 'F1' | 'F2' | 'BOTH'
 
-    // Unified product map: productId -> quantity (integer >= 1).
-    // Starter demo items across F1 & F2 so the shopper sees multi-floor capability immediately:
+    // In Route Mode, tracks whether customer clicked the top-bar "الكاشير" button to append the Blue Cashier route
+    this.routeModeCashierActive = false;
+
+    // Starter items across distinct departments on F1 & F2
     this.selectedItems = new Map([
-      ['prod-01', 1], // F1 Mango (A01, Shelf 2)
-      ['prod-23', 2], // F1 Juhayna Milk (C05, Shelf 3)
-      ['prod-31', 1], // F2 Tornado Blender (E07, Shelf 2)
+      ['prod-01', 1], // F1 الفواكه والخضار (Mango A01)
+      ['prod-23', 2], // F1 الألبان والجبنات (Juhayna Milk C05)
+      ['prod-27', 1], // F1 المنظفات (Ariel D08)
     ]);
     if (this.appMode === 'route') {
       for (const id of this.selectedItems.keys()) {
@@ -54,7 +72,7 @@ class FathallaKioskApp {
 
     this._syncModeUI();
     this._syncFloorViewButtons('F1');
-    this.renderCorridorLegend();
+    this.renderBestSellers();
     this.renderCategories();
     this.renderCatalogList();
     this.syncSelectionAnd3D();
@@ -65,7 +83,7 @@ class FathallaKioskApp {
       const val = window.localStorage.getItem(key);
       if (val && allowed.includes(val)) return val;
     } catch (_) {
-      // Ignore storage access errors in locked kiosk browsers
+      // Ignore storage access errors in kiosk mode
     }
     return fallback;
   }
@@ -79,19 +97,20 @@ class FathallaKioskApp {
   }
 
   _cacheDOM() {
-    // Theme & Dual Mode Controls
     this.elBtnToggleTheme = document.getElementById('btnToggleTheme');
     this.elThemeIcon = document.getElementById('themeToggleIcon');
     this.elThemeLabel = document.getElementById('themeToggleLabel');
-    this.elBtnPresetCheckout = document.getElementById('btnPresetCheckout');
+    this.elBtnTopCashier = document.getElementById('btnTopCashier');
 
     // Views
     this.elSelectionView = document.getElementById('selectionView');
     this.elRouteStepsView = document.getElementById('routeStepsView');
 
-    // Selection View Elements
+    // Search & Best Sellers
     this.elSearchInput = document.getElementById('kioskSearchInput');
     this.elClearSearch = document.getElementById('btnClearSearch');
+    this.elBestSellersPanel = document.getElementById('bestSellersPanel');
+    this.elBestSellersList = document.getElementById('bestSellersList');
     this.elBtnInstantSearchRoute = document.getElementById('btnInstantSearchRoute');
     this.elCategoryChips = document.getElementById('categoryChipsBar');
     this.elCatalogList = document.getElementById('catalogItemsList');
@@ -130,7 +149,8 @@ class FathallaKioskApp {
       container: this.elCanvasHost,
       overlayContainer: this.elOverlayHost,
       initialTheme: this.theme,
-      onBaySelect: (bayCode, shelfLvl) => this.handleBayTapFrom3D(bayCode, { hitShelfLevel: shelfLvl }),
+      onBaySelect: (bayCode, shelfLvl) =>
+        this.handleBayTapFrom3D(bayCode, { hitShelfLevel: shelfLvl }),
       onFloorChange: (nextFloorView) => {
         this.floorView = nextFloorView;
         this._syncFloorViewButtons(nextFloorView);
@@ -168,7 +188,7 @@ class FathallaKioskApp {
       });
     });
 
-    // 3. Multi-Floor 3D View Buttons ('F1' | 'F2' | 'BOTH')
+    // 3. Strict Multi-Floor 3D View Isolation ('F1' | 'F2' | 'BOTH')
     document.querySelectorAll('[data-floor-view]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const mode = btn.getAttribute('data-floor-view');
@@ -176,8 +196,8 @@ class FathallaKioskApp {
         this.floorView = mode;
         this.hideBayInspector();
         this._syncFloorViewButtons(mode);
-        this.renderCorridorLegend();
         this.storeScene.setFloorView(mode, { flyCamera: true });
+        this.renderCorridorLegend();
       });
     });
 
@@ -189,22 +209,33 @@ class FathallaKioskApp {
         document.querySelectorAll('[data-cat-floor]').forEach((b) => {
           b.classList.toggle('is-active', b.getAttribute('data-cat-floor') === fl);
         });
-        // Reset category if incompatible with selected floor
         if (fl !== 'ALL' && this.activeCategory !== 'all') {
           const catObj = CATEGORIES.find((c) => c.id === this.activeCategory);
           if (catObj && catObj.floor !== 'ALL' && catObj.floor !== fl) {
             this.activeCategory = 'all';
           }
         }
+        this.renderBestSellers();
         this.renderCategories();
         this.renderCatalogList();
       });
     });
 
-    // 5. Search Input + Instant Search Route
+    // 5. Search Input + Focus Best Sellers + Instant Search Route
+    this.elSearchInput.addEventListener('focus', () => {
+      this.searchFocused = true;
+      this._syncBestSellersVisibility();
+    });
+
+    this.elSearchInput.addEventListener('blur', () => {
+      this.searchFocused = false;
+      this._syncBestSellersVisibility();
+    });
+
     this.elSearchInput.addEventListener('input', (e) => {
       this.searchQuery = e.target.value.trim();
       this.elClearSearch.hidden = this.searchQuery.length === 0;
+      this._syncBestSellersVisibility();
       this._updateInstantSearchRouteBtn();
       this.renderCatalogList();
     });
@@ -221,6 +252,7 @@ class FathallaKioskApp {
             this.searchQuery = '';
             this.elSearchInput.value = '';
             this.elClearSearch.hidden = true;
+            this._syncBestSellersVisibility();
             this._updateInstantSearchRouteBtn();
             this.renderCatalogList();
           }
@@ -239,6 +271,7 @@ class FathallaKioskApp {
       this.searchQuery = '';
       this.elSearchInput.value = '';
       this.elClearSearch.hidden = true;
+      this._syncBestSellersVisibility();
       this._updateInstantSearchRouteBtn();
       this.renderCatalogList();
       this.elSearchInput.focus();
@@ -247,9 +280,12 @@ class FathallaKioskApp {
     // 6. Tray & Primary Route Actions
     this.elBtnClearAll.addEventListener('click', () => {
       this.selectedItems.clear();
+      this.routeModeCashierActive = false;
       this.activeRouteData = null;
       this.storeScene.focusedProduct = null;
+      this.storeScene.setCashierHighlight(false);
       this.storeScene.clearWayfindingRoute();
+      this.renderBestSellers();
       this.renderCatalogList();
       this.syncSelectionAnd3D();
     });
@@ -271,16 +307,19 @@ class FathallaKioskApp {
       this.activeStepId = null;
       this.storeScene.focusedProduct = null;
       if (this.activeRouteData) {
-        const targetView = this.activeRouteData.spansBothFloors
+        const needsBoth =
+          this.activeRouteData.spansBothFloors ||
+          (this.activeRouteData.hasF2Stops && this.activeRouteData.includeCheckout);
+        const targetView = needsBoth
           ? 'BOTH'
           : this.activeRouteData.hasF2Stops
           ? 'F2'
           : 'F1';
         this.floorView = targetView;
         this._syncFloorViewButtons(targetView);
-        this.renderCorridorLegend();
         this.storeScene.setFloorView(targetView, { flyCamera: true });
         this.storeScene.updateSelectedItems(this.activeRouteData.orderedItems);
+        this.renderCorridorLegend();
       } else {
         this.storeScene.flyToPreset('overview');
       }
@@ -298,12 +337,21 @@ class FathallaKioskApp {
       this.resetKioskSession();
     });
 
-    // 8. Camera Presets Toolbar
+    // 8. Top Bar Camera Presets & Route-Mode Cashier Route Trigger
     document.querySelectorAll('[data-cam-preset]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const presetId = btn.getAttribute('data-cam-preset');
-        this._setActivePresetButton(presetId);
         this.hideBayInspector();
+
+        if (presetId === 'checkout') {
+          this.handleTopBarCashierClick();
+          return;
+        }
+
+        if (this.appMode === 'cart') {
+          this.storeScene.setCashierHighlight(false);
+        }
+        this._setActivePresetButton(presetId);
         this.storeScene.flyToPreset(presetId);
       });
     });
@@ -315,6 +363,69 @@ class FathallaKioskApp {
     document.getElementById('btnZoomOut')?.addEventListener('click', () => {
       this.storeScene.zoomStep(-1);
     });
+  }
+
+  /**
+   * Handles clicking "الكاشير" in the top bar:
+   *   - In Route Mode ('route'): highlights the Cashier/Checkout area in Reserved Blue (#2563EB)
+   *     and draws the Blue route from the shopping path (or from Entrance if empty) to the Cashier!
+   *   - In Cart Mode ('cart'): highlights the Cashier area and flies the camera to Checkout.
+   */
+  handleTopBarCashierClick() {
+    this.storeScene.setCashierHighlight(true);
+
+    if (this.appMode === 'route') {
+      this.routeModeCashierActive = true;
+      const entries = this._getSelectedEntries();
+      this.activeRouteData = buildOptimalShoppingRoute(entries, {
+        appMode: 'route',
+        forceIncludeCheckout: true,
+      });
+
+      const needsBoth =
+        this.activeRouteData.spansBothFloors || this.activeRouteData.hasF2Stops;
+      const targetFloor = needsBoth ? 'BOTH' : 'F1';
+      this.floorView = targetFloor;
+      this._syncFloorViewButtons(targetFloor);
+
+      this.storeScene.focusedProduct = null;
+      this.storeScene.setFloorView(targetFloor, { flyCamera: false });
+      this.storeScene.updateSelectedItems(this.activeRouteData.orderedItems);
+      this.storeScene.drawWayfindingRoute(this.activeRouteData);
+
+      // Frame either full route->cashier or checkout focus cleanly
+      if (needsBoth) {
+        this.storeScene.flyToPreset('overviewBoth');
+      } else if (entries.length > 0) {
+        this.storeScene.flyToPreset('overview');
+      } else {
+        this.storeScene.flyToPreset('checkout');
+      }
+
+      this._setActivePresetButton('checkout');
+      this._syncCashierButtonState();
+      this.renderCorridorLegend();
+      this._updateMapRouteBanner();
+      if (this.viewMode === 'route') {
+        this.renderRouteTimeline();
+      }
+    } else {
+      // Cart mode: fly directly to Checkout on F1
+      if (this.floorView === 'F2') {
+        this.floorView = 'F1';
+        this._syncFloorViewButtons('F1');
+        this.storeScene.setFloorView('F1', { flyCamera: false });
+      }
+      this._setActivePresetButton('checkout');
+      this.storeScene.flyToPreset('checkout');
+      this.renderCorridorLegend();
+    }
+  }
+
+  _syncCashierButtonState() {
+    if (!this.elBtnTopCashier) return;
+    const isRouteCashierOn = this.appMode === 'route' && this.routeModeCashierActive;
+    this.elBtnTopCashier.classList.toggle('is-cashier-route-active', isRouteCashierOn);
   }
 
   // ==================== THEME & DUAL MODE MANAGEMENT ====================
@@ -331,24 +442,21 @@ class FathallaKioskApp {
   _applyDocumentTheme(theme) {
     document.documentElement.setAttribute('data-theme', theme);
     const isDark = theme === 'dark';
-    if (this.elThemeIcon) this.elThemeIcon.textContent = isDark ? '☀️' : '🌙';
+    if (this.elThemeIcon) {
+      this.elThemeIcon.innerHTML = uiIcon(isDark ? 'sun' : 'moon', 16);
+    }
     if (this.elThemeLabel) {
-      this.elThemeLabel.textContent = isDark ? 'الوضع الفاتح' : 'الوضع الليلي';
+      this.elThemeLabel.textContent = isDark ? 'فاتح' : 'داكن';
     }
   }
 
-  /**
-   * Switches cleanly between 'cart' (سلة التسوق) and 'route' (المسار فقط),
-   * preserving the exact set of selected products without losing selections:
-   *   - Route-Only -> Cart: converts existing unique selections to qty 1
-   *   - Cart -> Route-Only: hides qty/prices/totals & checkout wording while keeping selected stops
-   */
   setAppMode(nextMode) {
     const prevMode = this.appMode;
     this.appMode = nextMode === 'route' ? 'route' : 'cart';
     this._saveStoredPref(STORAGE_MODE_KEY, this.appMode);
 
     if (prevMode === 'route' && this.appMode === 'cart') {
+      this.routeModeCashierActive = false;
       for (const prodId of this.selectedItems.keys()) {
         this.selectedItems.set(prodId, 1);
       }
@@ -356,6 +464,7 @@ class FathallaKioskApp {
 
     this._syncModeUI();
     this._updateInstantSearchRouteBtn();
+    this.renderBestSellers();
     this.renderCatalogList();
     this.syncSelectionAnd3D();
 
@@ -376,10 +485,14 @@ class FathallaKioskApp {
       btn.setAttribute('aria-selected', String(active));
     });
 
-    // Hide Checkout camera preset button in Route-Only mode to omit checkout wording cleanly
-    if (this.elBtnPresetCheckout) {
-      this.elBtnPresetCheckout.hidden = !isCart;
+    // Requirement 6: Keep "الكاشير" button ALWAYS visible in the top bar (especially in Route Mode!)
+    if (this.elBtnTopCashier) {
+      this.elBtnTopCashier.hidden = false;
+      this.elBtnTopCashier.title = isCart
+        ? 'عرض منطقة الكاشير'
+        : 'إبراز منطقة الكاشير ورسم المسار الأزرق إليها';
     }
+    this._syncCashierButtonState();
 
     if (this.elTrayTotalPrice) {
       this.elTrayTotalPrice.hidden = !isCart;
@@ -387,20 +500,20 @@ class FathallaKioskApp {
 
     if (this.elPrimaryRouteBtnLabel) {
       this.elPrimaryRouteBtnLabel.textContent = isCart
-        ? 'عرض أسرع مسار وفاتورة المواقع'
-        : 'عرض أسرع مسار وصورة الخريطة';
+        ? 'عرض المسار وفاتورة المواقع'
+        : 'عرض المسار';
     }
 
     if (this.elRouteViewTitle) {
       this.elRouteViewTitle.textContent = isCart
-        ? 'أسرع مسار تسوق حتى الكاشير'
-        : 'أسرع مسار لنقاطك المحددة';
+        ? 'عرض المسار حسب الأقسام حتى الكاشير'
+        : 'عرض المسار حسب الأقسام';
     }
 
     if (this.elBtnOpenModalLabel) {
       this.elBtnOpenModalLabel.textContent = isCart
-        ? 'صورة مسار التسوق وفاتورة المواقع (PNG / طباعة)'
-        : 'صورة المسار النهائي للتصوير بدون إنترنت';
+        ? 'صورة مسار التسوق وفاتورة المواقع'
+        : 'صورة المسار للتصوير بدون إنترنت';
     }
   }
 
@@ -410,19 +523,59 @@ class FathallaKioskApp {
     });
   }
 
+  /**
+   * Requirement 7: Compact, clean legend matching the active non-blue department colors + Blue = الكاشير.
+   */
   renderCorridorLegend() {
     if (!this.elCorridorLegend) return;
-    const corridors = Object.values(STORE_CONFIG.corridors).filter((c) => {
-      if (this.floorView === 'BOTH') return true;
-      return c.floor === this.floorView;
-    });
 
-    this.elCorridorLegend.innerHTML = corridors
+    const entries = this._getSelectedEntries();
+    let legendItems = [];
+
+    if (this.activeRouteData?.activeColorLegend?.length) {
+      legendItems = this.activeRouteData.activeColorLegend;
+    } else if (entries.length > 0) {
+      const catIds = [];
+      for (const e of entries) {
+        if (!catIds.includes(e.product.category)) catIds.push(e.product.category);
+      }
+      const colMap = resolveDepartmentRouteColors(catIds);
+      legendItems = catIds.map((cid) => ({
+        id: cid,
+        labelAr: CATEGORY_MAP[cid]?.labelAr || cid,
+        color: colMap.get(cid),
+        isCashier: false,
+      }));
+      legendItems.push({
+        id: 'cashier',
+        labelAr: 'الكاشير',
+        color: CASHIER_ROUTE_COLOR,
+        isCashier: true,
+      });
+    } else {
+      const corridors = Object.values(STORE_CONFIG.corridors).filter((c) =>
+        this.floorView === 'BOTH' ? true : c.floor === this.floorView
+      );
+      legendItems = corridors.map((c) => ({
+        id: c.code,
+        labelAr: `${c.nameAr} (${c.floor})`,
+        color: c.color,
+        isCashier: false,
+      }));
+      legendItems.push({
+        id: 'cashier',
+        labelAr: 'الكاشير',
+        color: CASHIER_ROUTE_COLOR,
+        isCashier: true,
+      });
+    }
+
+    this.elCorridorLegend.innerHTML = legendItems
       .map(
-        (c) => `
-        <span class="legend-item">
-          <i class="legend-swatch" style="background:${c.color}"></i>
-          <span>${c.nameAr} (${c.floor})</span>
+        (item) => `
+        <span class="legend-item ${item.isCashier ? 'is-cashier-legend' : ''}">
+          <i class="legend-swatch" style="background:${item.color}"></i>
+          <span><bdi>${item.labelAr}</bdi></span>
         </span>
       `
       )
@@ -433,6 +586,60 @@ class FathallaKioskApp {
     document.querySelectorAll('[data-cam-preset]').forEach((b) => {
       b.classList.toggle('is-active', b.getAttribute('data-cam-preset') === presetId);
     });
+  }
+
+  // ==================== SEARCH "الأكثر مبيعاً" (BEST SELLERS) ====================
+
+  _syncBestSellersVisibility() {
+    if (!this.elBestSellersPanel) return;
+    const isEmptySearch = this.searchQuery.length === 0;
+    this.elBestSellersPanel.hidden = !isEmptySearch;
+    this.elBestSellersPanel.classList.toggle('is-focused', this.searchFocused && isEmptySearch);
+  }
+
+  renderBestSellers() {
+    if (!this.elBestSellersList) return;
+    const popularItems = PRODUCT_CATALOG.filter((p) => {
+      if (!p.popular) return false;
+      if (this.activeCatalogFloor !== 'ALL' && p.floor !== this.activeCatalogFloor) return false;
+      return true;
+    }).slice(0, 8);
+
+    this.elBestSellersList.innerHTML = popularItems
+      .map((item) => {
+        const isSel = this.selectedItems.has(item.id);
+        const shortName = item.nameAr.replace(/\s*\([^)]*\)\s*/g, '').trim();
+        return `
+          <button
+            type="button"
+            class="best-seller-chip ${isSel ? 'is-selected' : ''}"
+            data-bs-id="${item.id}"
+            title="${item.nameAr}"
+          >
+            <span class="bs-thumb">${renderProductVisualSVG(item, 24)}</span>
+            <span>${shortName}</span>
+            ${isSel ? `<span class="bs-check">${uiIcon('check', 14)}</span>` : ''}
+          </button>
+        `;
+      })
+      .join('');
+
+    this.elBestSellersList.querySelectorAll('[data-bs-id]').forEach((btn) => {
+      btn.addEventListener('mousedown', (e) => {
+        // Keep focus ergonomics smooth when tapping inside search area
+        e.preventDefault();
+      });
+      btn.addEventListener('click', () => {
+        const prodId = btn.getAttribute('data-bs-id');
+        if (this.appMode === 'cart' && !this.selectedItems.has(prodId)) {
+          this.changeQuantity(prodId, 1);
+        } else {
+          this.toggleItem(prodId);
+        }
+      });
+    });
+
+    this._syncBestSellersVisibility();
   }
 
   _updateInstantSearchRouteBtn() {
@@ -447,7 +654,7 @@ class FathallaKioskApp {
       return;
     }
     const top = matches[0];
-    this.elBtnInstantSearchRoute.innerHTML = `⚡ اعرض المسار فوراً إلى: <strong>${top.icon} ${top.nameAr}</strong> (${top.floor})`;
+    this.elBtnInstantSearchRoute.innerHTML = `${uiIcon('route', 16)} <span>اعرض المسار مباشرة إلى: <strong>${top.nameAr}</strong> (<bdi>${top.floor}</bdi>)</span>`;
     this.elBtnInstantSearchRoute.hidden = false;
   }
 
@@ -484,13 +691,16 @@ class FathallaKioskApp {
     this.searchQuery = '';
     this.elSearchInput.value = '';
     this.elClearSearch.hidden = true;
+    this._syncBestSellersVisibility();
     this._updateInstantSearchRouteBtn();
+    this.renderBestSellers();
     this.renderCatalogList();
     this.syncSelectionAnd3D();
     this.showOrderedWayfindingRoute({ openSnapshotModal: false });
   }
 
   _afterSelectionMutated() {
+    this.renderBestSellers();
     this.renderCatalogList();
     this.syncSelectionAnd3D();
     if (this.selectedBayCode) {
@@ -510,6 +720,8 @@ class FathallaKioskApp {
         list.push({ product, quantity });
       }
     }
+    // Keep canonical catalog order
+    list.sort((a, b) => (a.product.catalogIndex ?? 0) - (b.product.catalogIndex ?? 0));
     return list;
   }
 
@@ -518,17 +730,27 @@ class FathallaKioskApp {
     const uniqueCount = entries.length;
     const isCart = this.appMode === 'cart';
 
+    // Resolve active non-blue department colors even during selection preview
+    const activeCats = [];
+    for (const e of entries) {
+      if (!activeCats.includes(e.product.category)) activeCats.push(e.product.category);
+    }
+    const deptColorMap = resolveDepartmentRouteColors(activeCats);
+    entries.forEach((e) => {
+      e.routeColor = deptColorMap.get(e.product.category) || e.product.categoryColor;
+    });
+
     const totalPieces = entries.reduce((s, e) => s + e.quantity, 0);
     const totalEGP = entries.reduce((s, e) => s + e.quantity * (e.product.priceEGP || 0), 0);
 
     if (this.elTrayTitleLabel) {
       this.elTrayTitleLabel.innerHTML = isCart
-        ? `سلة التسوق (<strong id="selectedCountNum">${totalPieces}</strong> صنف)`
-        : `نقاط المسار المحددة (<strong id="selectedCountNum">${uniqueCount}</strong>)`;
+        ? `سلة التسوق (<strong id="selectedCountNum">${formatNumber(totalPieces)}</strong>)`
+        : `المنتجات المختارة (<strong id="selectedCountNum">${formatNumber(uniqueCount)}</strong>)`;
     }
     if (this.elTrayTotalPrice) {
       this.elTrayTotalPrice.hidden = !isCart;
-      this.elTrayTotalPrice.textContent = `الإجمالي التقديري: ${totalEGP.toLocaleString('ar-EG')} ج.م`;
+      this.elTrayTotalPrice.textContent = `${formatNumber(totalEGP)} ج.م`;
     }
 
     this.elBtnClearAll.hidden = uniqueCount === 0;
@@ -537,32 +759,41 @@ class FathallaKioskApp {
       this.elBtnQuickSnapshotFromTray.disabled = uniqueCount === 0;
     }
 
-    if (uniqueCount === 0) {
+    if (uniqueCount === 0 && !(this.appMode === 'route' && this.routeModeCashierActive)) {
       this.elSelectedChips.innerHTML = `<div class="tray-empty-hint">${
         isCart
-          ? 'أضف مشترياتك من القائمة بالأعلى لعرض أسرع مسار وفاتورة المواقع'
-          : 'اضغط على أي منتج لتحديده كنقطة وصول على الخريطة فوراً'
+          ? 'اختر المنتجات من القائمة أو من الأكثر مبيعاً لعرض المسار'
+          : 'حدد المنتجات المطلوبة لرسم مسار الأقسام على الخريطة'
       }</div>`;
       this.activeRouteData = null;
       this.storeScene.clearWayfindingRoute();
       this.storeScene.updateSelectedItems([]);
       this.elMapRouteBanner.hidden = true;
+      this.renderCorridorLegend();
       return;
     }
 
-    this.elSelectedChips.innerHTML = entries
-      .map(({ product, quantity }) => {
-        const qtyBadge = isCart && quantity > 1 ? `<em class="chip-qty">×${quantity}</em>` : '';
-        return `
-          <div class="sel-chip" data-chip-fly="${product.id}">
-            <span class="chip-floor-tag ${product.floor === 'F2' ? 'is-f2' : ''}">${product.floor}</span>
-            <span class="sel-chip-txt">${product.icon} ${product.nameAr}</span>
-            ${qtyBadge}
-            <button type="button" class="sel-chip-remove" data-chip-del="${product.id}" aria-label="حذف">✕</button>
-          </div>
-        `;
-      })
-      .join('');
+    this.elSelectedChips.innerHTML =
+      uniqueCount === 0
+        ? `<div class="tray-empty-hint">مسار الكاشير مفعل — يمكنك إضافة منتجات في أي وقت</div>`
+        : entries
+            .map(({ product, quantity, routeColor }) => {
+              const qtyBadge =
+                isCart && quantity > 1
+                  ? `<span class="chip-qty"><bdi>×${formatNumber(quantity)}</bdi></span>`
+                  : '';
+              return `
+                <div class="sel-chip" data-chip-fly="${product.id}" style="--chip-dept-color:${routeColor}">
+                  <span class="chip-floor-tag"><bdi>${product.floor}</bdi></span>
+                  <span class="sel-chip-txt">${product.nameAr}</span>
+                  ${qtyBadge}
+                  <button type="button" class="sel-chip-remove" data-chip-del="${product.id}" aria-label="حذف">
+                    ${uiIcon('close', 13)}
+                  </button>
+                </div>
+              `;
+            })
+            .join('');
 
     this.elSelectedChips.querySelectorAll('[data-chip-del]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
@@ -579,15 +810,26 @@ class FathallaKioskApp {
       });
     });
 
-    if (this.viewMode === 'route') {
-      this.activeRouteData = buildOptimalShoppingRoute(entries, { appMode: this.appMode });
+    const shouldKeepLiveRoute =
+      this.viewMode === 'route' || (this.appMode === 'route' && this.routeModeCashierActive);
+
+    if (shouldKeepLiveRoute) {
+      this.activeRouteData = buildOptimalShoppingRoute(entries, {
+        appMode: this.appMode,
+        forceIncludeCheckout: this.appMode === 'route' && this.routeModeCashierActive,
+      });
       this.storeScene.updateSelectedItems(this.activeRouteData.orderedItems);
       this.storeScene.drawWayfindingRoute(this.activeRouteData);
-      this.renderRouteTimeline();
+      if (this.viewMode === 'route') {
+        this.renderRouteTimeline();
+      }
       this._updateMapRouteBanner();
     } else {
       this.storeScene.updateSelectedItems(entries);
     }
+
+    this._syncCashierButtonState();
+    this.renderCorridorLegend();
   }
 
   showOrderedWayfindingRoute({ openSnapshotModal = false } = {}) {
@@ -596,17 +838,22 @@ class FathallaKioskApp {
 
     this.hideBayInspector();
     this.activeStepId = null;
-    this.activeRouteData = buildOptimalShoppingRoute(entries, { appMode: this.appMode });
+    this.activeRouteData = buildOptimalShoppingRoute(entries, {
+      appMode: this.appMode,
+      forceIncludeCheckout: this.appMode === 'route' && this.routeModeCashierActive,
+    });
 
-    // Choose ideal 3D floor view to showcase the entire route clearly
-    const targetFloorView = this.activeRouteData.spansBothFloors
+    // Respect floor isolation: use 'BOTH' only when route spans both floors (or F2 + F1 Checkout)
+    const needsBoth =
+      this.activeRouteData.spansBothFloors ||
+      (this.activeRouteData.hasF2Stops && this.activeRouteData.includeCheckout);
+    const targetFloorView = needsBoth
       ? 'BOTH'
       : this.activeRouteData.hasF2Stops
       ? 'F2'
       : 'F1';
     this.floorView = targetFloorView;
     this._syncFloorViewButtons(targetFloorView);
-    this.renderCorridorLegend();
 
     this.storeScene.focusedProduct = null;
     this.storeScene.setFloorView(targetFloorView, { flyCamera: true });
@@ -615,10 +862,11 @@ class FathallaKioskApp {
     this._setActivePresetButton('overview');
 
     this.switchViewMode('route');
+    this.renderCorridorLegend();
     this.renderRouteTimeline();
     this._updateMapRouteBanner();
 
-    if (openSnapshotModal || this.appMode === 'route' && openSnapshotModal) {
+    if (openSnapshotModal) {
       this.receiptModal.open({ routeData: this.activeRouteData });
     }
   }
@@ -635,36 +883,50 @@ class FathallaKioskApp {
   }
 
   _updateMapRouteBanner() {
-    if (!this.activeRouteData || this.activeRouteData.orderedItems.length === 0) {
+    if (!this.activeRouteData) {
       this.elMapRouteBanner.hidden = true;
       return;
     }
     const r = this.activeRouteData;
-    const corrChain = r.corridorGroups.map((g) => g.nameAr).join(' ← ');
-    const endLabel = r.includeCheckout ? ' ← الكاشير' : '';
+    if (r.orderedItems.length === 0 && !r.cashierOnly) {
+      this.elMapRouteBanner.hidden = true;
+      return;
+    }
+
+    const deptNames = r.departmentGroups.map((d) => d.labelAr).join(' ← ');
+    const cashierPart = r.includeCheckout ? (deptNames ? ' ← الكاشير' : 'الكاشير') : '';
+    const chainText = deptNames ? `المدخل ← ${deptNames}${cashierPart}` : `المدخل ← ${cashierPart}`;
+
     this.elMapRouteBanner.innerHTML = `
-      <span class="banner-pulse"></span>
-      <span>المسار الأسرع: <strong>المدخل (F1) ← ${corrChain}${endLabel}</strong> (~${r.totalDistanceMeters}م · ${r.estimatedMinutes} د)</span>
+      <span>المسار: <strong>${chainText}</strong> · نحو ${formatNumber(r.totalDistanceMeters)} م (${formatNumber(r.estimatedMinutes)} د)</span>
     `;
     this.elMapRouteBanner.hidden = false;
   }
 
+  /**
+   * Requirement 1: Inside Route View ("عرض المسار"), renders every product as a Large Visual Product Card
+   * (high-visibility SVG illustration + product name clearly underneath), strictly grouped inside
+   * its existing department/category section in exact current order!
+   */
   renderRouteTimeline() {
     if (!this.activeRouteData) return;
     const r = this.activeRouteData;
     const isCart = r.appMode === 'cart';
 
-    const pricePart = isCart
-      ? ` · الإجمالي ~${r.estimatedTotalEGP.toLocaleString('ar-EG')} ج.م`
-      : '';
-    this.elRouteMetaSubtitle.textContent = `${r.stops.length} محطات · ~${r.totalDistanceMeters} متر (${r.estimatedMinutes} دقائق مشي)${pricePart}`;
+    const pricePart =
+      isCart && r.estimatedTotalEGP > 0
+        ? ` · الإجمالي التقديري ${formatNumber(r.estimatedTotalEGP)} ج.م`
+        : '';
+    this.elRouteMetaSubtitle.textContent = `${formatNumber(r.departmentGroups.length)} أقسام · ${formatNumber(
+      r.stops.length
+    )} محطات · نحو ${formatNumber(r.totalDistanceMeters)} م${pricePart}`;
 
     const timelineHtml = r.timelineEvents
       .map((ev) => {
         if (ev.type === 'start') {
           return `
             <button type="button" class="timeline-endpoint start" id="btnStepEntrance">
-              <span class="endpoint-icon">🚪</span>
+              <span class="endpoint-icon-box">${uiIcon('door', 18)}</span>
               <div>
                 <strong>${ev.labelAr}</strong>
                 <small>${ev.sublabelAr}</small>
@@ -675,46 +937,69 @@ class FathallaKioskApp {
 
         if (ev.type === 'transfer') {
           const tr = ev.transfer;
+          const trColor = tr.isCashier ? CASHIER_ROUTE_COLOR : tr.color || '#EA580C';
           return `
-            <button type="button" class="timeline-transfer-card" data-step-transfer="${tr.direction}">
-              <span class="transfer-icon">${tr.connectorType === 'elevator' ? '🛗' : '🪜'}</span>
+            <button
+              type="button"
+              class="timeline-transfer-card"
+              data-step-transfer="${tr.direction}"
+              style="--tr-color:${trColor}"
+            >
+              <span class="endpoint-icon-box">${uiIcon('stairs', 18)}</span>
               <div class="transfer-texts">
                 <strong>${tr.labelAr}</strong>
-                <small>انتقال رأسي من ${tr.fromFloor} إلى ${tr.toFloor}</small>
+                <small>انتقال بين <bdi>${tr.fromFloor}</bdi> و <bdi>${tr.toFloor}</bdi></small>
               </div>
-              <span class="step-zoom-hint">عرض ◀</span>
             </button>
           `;
         }
 
-        if (ev.type === 'item') {
-          const p = ev.product;
-          const entry = ev.entry;
-          const isActive = this.activeStepId === p.id;
-          const cartMetaHtml = isCart
-            ? `<span class="step-price-pill">${
-                entry.quantity > 1 ? `${entry.quantity}× · ` : ''
-              }${entry.lineTotalEGP} ج.م</span>`
-            : '';
+        if (ev.type === 'department') {
+          const dept = ev.department;
+          const cardsHtml = dept.entries
+            .map((entry) => {
+              const p = entry.product;
+              const isActive = this.activeStepId === p.id;
+              const cartMetaHtml = isCart
+                ? `<div class="rvc-cart-meta"><bdi>${
+                    entry.quantity > 1 ? `${formatNumber(entry.quantity)} × · ` : ''
+                  }${formatNumber(entry.lineTotalEGP)} ج.م</bdi></div>`
+                : '';
+
+              return `
+                <button
+                  type="button"
+                  class="route-visual-card ${isActive ? 'is-focused' : ''}"
+                  data-step-prod="${p.id}"
+                  style="--dept-color:${dept.color}"
+                >
+                  <div class="rvc-top-bar">
+                    <span class="rvc-stop-badge">${formatNumber(entry.stopNumber)}</span>
+                    <span class="rvc-loc-code"><bdi>${p.floor} · ${p.bayCode} · ${p.shelfLabelAr}</bdi></span>
+                  </div>
+                  <div class="rvc-visual-stage">
+                    ${renderProductVisualSVG(p, 78)}
+                  </div>
+                  <div class="rvc-product-name">${p.nameAr}</div>
+                  ${cartMetaHtml}
+                </button>
+              `;
+            })
+            .join('');
 
           return `
-            <button
-              type="button"
-              class="timeline-step-card ${isActive ? 'is-focused' : ''}"
-              data-step-prod="${p.id}"
-            >
-              <div class="step-num-badge">${ev.stopNumber}</div>
-              <div class="step-card-info">
-                <div class="step-prod-title">${p.icon} ${p.nameAr}</div>
-                <div class="step-loc-row">
-                  <span class="step-floor-badge ${p.floor === 'F2' ? 'is-f2' : ''}">${p.floor}</span>
-                  <span class="step-aisle-pill" style="--c-col:${p.categoryColor}">ممر ${p.corridorSector} · صف ${p.bayCode}</span>
-                  <span class="step-shelf-txt">${p.shelfLabelAr}</span>
-                  ${cartMetaHtml}
+            <section class="route-dept-section" style="--dept-color:${dept.color}" aria-label="قسم ${dept.labelAr}">
+              <header class="route-dept-header">
+                <div class="route-dept-title-wrap">
+                  <i class="dept-color-swatch"></i>
+                  <h3 class="route-dept-title">${dept.labelAr}</h3>
                 </div>
+                <span class="route-dept-meta"><bdi>${dept.floor} · ${formatNumber(dept.entries.length)} منتج</bdi></span>
+              </header>
+              <div class="route-visual-grid">
+                ${cardsHtml}
               </div>
-              <span class="step-zoom-hint">الرف ◀</span>
-            </button>
+            </section>
           `;
         }
 
@@ -722,11 +1007,11 @@ class FathallaKioskApp {
           return `
             <button
               type="button"
-              class="timeline-endpoint finish"
+              class="timeline-endpoint finish ${ev.isCheckout ? 'is-cashier-blue' : ''}"
               id="btnStepFinish"
               data-is-checkout="${ev.isCheckout ? 'true' : 'false'}"
             >
-              <span class="endpoint-icon">${ev.isCheckout ? '💳' : '🏁'}</span>
+              <span class="endpoint-icon-box">${uiIcon(ev.isCheckout ? 'cashier' : 'flag', 18)}</span>
               <div>
                 <strong>${ev.labelAr}</strong>
                 <small>${ev.sublabelAr}</small>
@@ -745,10 +1030,10 @@ class FathallaKioskApp {
       this.activeStepId = null;
       this.floorView = 'F1';
       this._syncFloorViewButtons('F1');
-      this.renderCorridorLegend();
       this.storeScene.setFloorView('F1', { flyCamera: false });
       this.storeScene.flyToPreset('entrance');
       this._setActivePresetButton('entrance');
+      this.renderCorridorLegend();
       this.renderRouteTimeline();
     });
 
@@ -758,10 +1043,11 @@ class FathallaKioskApp {
       if (isChk) {
         this.floorView = 'F1';
         this._syncFloorViewButtons('F1');
-        this.renderCorridorLegend();
         this.storeScene.setFloorView('F1', { flyCamera: false });
+        this.storeScene.setCashierHighlight(true);
         this.storeScene.flyToPreset('checkout');
         this._setActivePresetButton('checkout');
+        this.renderCorridorLegend();
       } else if (r.orderedItems.length > 0) {
         const lastProd = r.orderedItems[r.orderedItems.length - 1].product;
         this.focusProductOnMap(lastProd);
@@ -774,10 +1060,10 @@ class FathallaKioskApp {
         this.activeStepId = null;
         this.floorView = 'BOTH';
         this._syncFloorViewButtons('BOTH');
-        this.renderCorridorLegend();
         this.storeScene.setFloorView('BOTH', { flyCamera: false });
         this.storeScene.flyToPreset('escalator');
         this._setActivePresetButton('escalator');
+        this.renderCorridorLegend();
         this.renderRouteTimeline();
       });
     });
@@ -808,6 +1094,7 @@ class FathallaKioskApp {
 
   resetKioskSession() {
     this.selectedItems.clear();
+    this.routeModeCashierActive = false;
     this.activeRouteData = null;
     this.activeStepId = null;
     this.searchQuery = '';
@@ -815,6 +1102,7 @@ class FathallaKioskApp {
     this.activeCatalogFloor = 'ALL';
     this.elSearchInput.value = '';
     this.elClearSearch.hidden = true;
+    this._syncBestSellersVisibility();
     this._updateInstantSearchRouteBtn();
     this.hideBayInspector();
 
@@ -824,15 +1112,16 @@ class FathallaKioskApp {
 
     this.floorView = 'F1';
     this._syncFloorViewButtons('F1');
-    this.renderCorridorLegend();
 
     this.storeScene.focusedProduct = null;
+    this.storeScene.setCashierHighlight(false);
     this.storeScene.clearWayfindingRoute();
     this.storeScene.setFloorView('F1', { flyCamera: false });
     this.storeScene.flyToPreset('reset');
     this._setActivePresetButton('reset');
 
     this.switchViewMode('select');
+    this.renderBestSellers();
     this.renderCategories();
     this.renderCatalogList();
     this.syncSelectionAnd3D();
@@ -869,10 +1158,10 @@ class FathallaKioskApp {
               return `
                 <div class="inspector-prod-row ${isHitLvl ? 'is-hit-level' : ''}">
                   <div class="inspector-prod-meta">
-                    <span class="insp-icon">${p.icon}</span>
+                    <span class="insp-thumb">${renderProductVisualSVG(p, 32)}</span>
                     <div>
                       <strong>${p.nameAr}</strong>
-                      <small>${p.shelfLabelAr}${isCart ? ` · ${p.priceEGP} ج.م` : ''}</small>
+                      <small>${p.shelfLabelAr}${isCart ? ` · ${formatNumber(p.priceEGP)} ج.م` : ''}</small>
                     </div>
                   </div>
                   <button
@@ -880,21 +1169,23 @@ class FathallaKioskApp {
                     class="btn-inspector-add ${isSel ? 'in-cart' : ''}"
                     data-insp-toggle="${p.id}"
                   >
-                    ${isSel ? (isCart ? `✓ بالسلة (${qty})` : '✓ محدد') : isCart ? '+ أضف' : '+ حدد'}
+                    ${isSel ? (isCart ? `بالسلة (${formatNumber(qty)})` : 'محدد') : isCart ? 'إضافة' : 'تحديد'}
                   </button>
                 </div>
               `;
             })
             .join('')
-        : `<div class="inspector-empty">قسم <strong>${bay.zoneAr}</strong> (${bay.labelAr}${shelfHintTag}) — ٤ مستويات رفوف</div>`;
+        : `<div class="inspector-empty">قسم <strong>${bay.zoneAr}</strong> (<bdi>${bay.labelAr}${shelfHintTag}</bdi>) — 4 مستويات رفوف</div>`;
 
     this.elBayInspector.innerHTML = `
       <div class="inspector-head">
         <div>
-          <span class="inspector-code">${bay.labelAr}${shelfHintTag}</span>
+          <span class="inspector-code"><bdi>${bay.labelAr}${shelfHintTag}</bdi></span>
           <h4>${bay.zoneAr}</h4>
         </div>
-        <button type="button" class="btn-inspector-close" id="btnCloseInspector" aria-label="إغلاق">✕</button>
+        <button type="button" class="btn-inspector-close" id="btnCloseInspector" aria-label="إغلاق">
+          ${uiIcon('close', 16)}
+        </button>
       </div>
       <div class="inspector-body">${itemsHtml}</div>
     `;
@@ -917,7 +1208,7 @@ class FathallaKioskApp {
     if (this.elBayInspector) this.elBayInspector.hidden = true;
   }
 
-  // ==================== RIGHT PANEL CATALOG RENDERERS ====================
+  // ==================== RIGHT PANEL DIRECTORY RENDERERS ====================
 
   renderCategories() {
     const visibleCats = CATEGORIES.filter((cat) => {
@@ -930,16 +1221,19 @@ class FathallaKioskApp {
         const isActive = this.activeCategory === cat.id;
         const floorBadge =
           cat.floor !== 'ALL' && this.activeCatalogFloor === 'ALL'
-            ? `<small class="cat-floor-mini">${cat.floor}</small>`
+            ? `<small class="cat-floor-mini"><bdi>${cat.floor}</bdi></small>`
             : '';
+        const dotHtml =
+          cat.id !== 'all' ? `<i class="cat-chip-dot" aria-hidden="true"></i>` : '';
+
         return `
           <button
             type="button"
             class="cat-chip ${isActive ? 'is-active' : ''}"
             data-cat-id="${cat.id}"
-            style="--chip-accent: ${cat.color}; --chip-bg: ${cat.bgLight}"
+            style="--chip-accent: ${cat.color}"
           >
-            <span>${cat.icon}</span>
+            ${dotHtml}
             <span>${cat.labelAr}</span>
             ${floorBadge}
           </button>
@@ -958,7 +1252,7 @@ class FathallaKioskApp {
 
   _getFilteredCatalog() {
     const q = this.searchQuery.toLowerCase();
-    const filtered = PRODUCT_CATALOG.filter((item) => {
+    return PRODUCT_CATALOG.filter((item) => {
       if (this.activeCatalogFloor !== 'ALL' && item.floor !== this.activeCatalogFloor) {
         return false;
       }
@@ -970,16 +1264,12 @@ class FathallaKioskApp {
         item.nameAr.toLowerCase().includes(q) ||
         item.nameEn.toLowerCase().includes(q) ||
         item.category.toLowerCase().includes(q) ||
+        (item.categoryLabelAr && item.categoryLabelAr.toLowerCase().includes(q)) ||
         item.bayCode.toLowerCase().includes(q) ||
         item.floor.toLowerCase().includes(q) ||
         item.fullLocationAr.toLowerCase().includes(q)
       );
     });
-
-    if (this.activeCategory === 'all' && !q) {
-      filtered.sort((a, b) => Number(b.popular) - Number(a.popular));
-    }
-    return filtered;
   }
 
   renderCatalogList() {
@@ -989,9 +1279,8 @@ class FathallaKioskApp {
     if (items.length === 0) {
       this.elCatalogList.innerHTML = `
         <div class="empty-catalog-state">
-          <div class="empty-emoji">🔍</div>
           <strong>لا يوجد منتج مطابق للبحث</strong>
-          <p>جرّب كلمات مثل: لبن، أرز، شاي، خلاط، قلاية، طقم حلل، فوط، مكعبات، برسيل</p>
+          <p>جرّب كلمات مثل: لبن، أرز، شاي، خلاط، قلاية، طقم حلل، فوط، برسيل</p>
         </div>
       `;
       return;
@@ -1002,22 +1291,21 @@ class FathallaKioskApp {
         const qty = this.selectedItems.get(item.id) || 0;
         const isSelected = qty > 0;
 
-        // Mode A (سلة التسوق): shows approximate EGP price + add button or +/- quantity stepper
-        // Mode B (المسار فقط): hides all prices & +/- steppers; offers 1-tap toggle + fast "⚡ مسار" button
         let actionControlsHtml = '';
         if (isCart) {
           if (isSelected) {
             actionControlsHtml = `
               <div class="qty-stepper" data-stop-row="true">
                 <button type="button" class="btn-qty" data-qty-dec="${item.id}" aria-label="إنقاص الكمية">−</button>
-                <span class="qty-val">${qty}</span>
+                <span class="qty-val">${formatNumber(qty)}</span>
                 <button type="button" class="btn-qty" data-qty-inc="${item.id}" aria-label="زيادة الكمية">+</button>
               </div>
             `;
           } else {
             actionControlsHtml = `
               <button type="button" class="item-check-pill" data-add-cart="${item.id}">
-                + أضف للسلة
+                ${uiIcon('plus', 15)}
+                <span>إضافة</span>
               </button>
             `;
           }
@@ -1027,18 +1315,18 @@ class FathallaKioskApp {
               type="button"
               class="btn-instant-item-route"
               data-instant-route="${item.id}"
-              title="اعرض المسار فوراً لهذا المنتج"
+              title="اعرض المسار مباشرة لهذا المنتج"
             >
-              ⚡ المسار فوراً
+              مسار مباشر
             </button>
             <span class="item-check-pill ${isSelected ? 'checked' : ''}">
-              ${isSelected ? '✓ محدد' : '+ تحديد'}
+              ${isSelected ? `${uiIcon('check', 15)}<span>محدد</span>` : `${uiIcon('plus', 15)}<span>تحديد</span>`}
             </span>
           `;
         }
 
         const priceLineHtml = isCart
-          ? `<div class="item-price-row"><strong>${item.priceEGP.toLocaleString('ar-EG')} ج.م</strong> <small>/ ${item.unitAr}</small></div>`
+          ? `<div class="item-price-row"><strong>${formatNumber(item.priceEGP)} ج.م</strong> <small>/ ${item.unitAr}</small></div>`
           : '';
 
         return `
@@ -1049,12 +1337,12 @@ class FathallaKioskApp {
             tabindex="0"
           >
             <div class="item-row-main">
-              <span class="item-emoji" style="background:${item.categoryBg}">${item.icon}</span>
+              <span class="item-visual-thumb">${renderProductVisualSVG(item, 40)}</span>
               <div class="item-texts">
                 <div class="item-name">${item.nameAr}</div>
                 <div class="item-aisle-hint">
-                  <span class="floor-mini-pill ${item.floor === 'F2' ? 'is-f2' : ''}">${item.floor}</span>
-                  <span>ممر ${item.corridorSector} · صف ${item.bayCode} · ${item.shelfLabelAr}</span>
+                  <span class="floor-mini-pill"><bdi>${item.floor}</bdi></span>
+                  <span><bdi>ممر ${item.corridorSector} · صف ${item.bayCode} · ${item.shelfLabelAr}</bdi></span>
                 </div>
                 ${priceLineHtml}
               </div>
@@ -1068,7 +1356,7 @@ class FathallaKioskApp {
                 title="معاينة الرف على الخريطة ثلاثية الأبعاد"
                 aria-label="مكان الرف"
               >
-                📍
+                ${uiIcon('mapPin', 17)}
               </button>
               ${actionControlsHtml}
             </div>
@@ -1077,7 +1365,6 @@ class FathallaKioskApp {
       })
       .join('');
 
-    // Row click + hover 3D slot highlight
     this.elCatalogList.querySelectorAll('[data-row-id]').forEach((row) => {
       const prodId = row.getAttribute('data-row-id');
       const prod = PRODUCT_BY_ID[prodId];

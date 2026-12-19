@@ -187,13 +187,15 @@ export const STORE_CONFIG = {
     },
   },
 
-  // Orthogonal Walkway Corridors across F1 (A..D) and F2 (E..H)
+  // Orthogonal Walkway Corridors across F1 (A..D) and F2 (E..H) — Strictly Non-Blue Palette
   corridors: {
     // -------- FLOOR 1 (الدور الأرضي) --------
     A: {
       code: 'A',
+      aisleNumber: 1,
       floor: 'F1',
       nameAr: 'ممر A',
+      floorDecalTitleAr: 'ممر A · رقم 1',
       subtitleAr: 'فواكه · مخبوزات · مشروبات',
       walkX: 10.5,
       order: 1,
@@ -201,8 +203,10 @@ export const STORE_CONFIG = {
     },
     B: {
       code: 'B',
+      aisleNumber: 2,
       floor: 'F1',
       nameAr: 'ممر B',
+      floorDecalTitleAr: 'ممر B · رقم 2',
       subtitleAr: 'مشروبات · معلبات · لحوم',
       walkX: 3.5,
       order: 2,
@@ -210,17 +214,21 @@ export const STORE_CONFIG = {
     },
     C: {
       code: 'C',
+      aisleNumber: 3,
       floor: 'F1',
       nameAr: 'ممر C',
-      subtitleAr: 'ألبان · أجبان · بقالة',
+      floorDecalTitleAr: 'ممر C · رقم 3',
+      subtitleAr: 'ألبان · جبنات · بقالة',
       walkX: -3.5,
       order: 3,
-      color: '#0284C7',
+      color: '#CA8A04',
     },
     D: {
       code: 'D',
+      aisleNumber: 4,
       floor: 'F1',
       nameAr: 'ممر D',
+      floorDecalTitleAr: 'ممر D · رقم 4',
       subtitleAr: 'منظفات يومية · ورقية',
       walkX: -10.5,
       order: 4,
@@ -230,39 +238,47 @@ export const STORE_CONFIG = {
     // -------- FLOOR 2 (الدور التاني) --------
     E: {
       code: 'E',
+      aisleNumber: 5,
       floor: 'F2',
       nameAr: 'ممر E',
-      subtitleAr: 'أجهزة منزلية وإلكترونيات',
+      floorDecalTitleAr: 'ممر E · رقم 5',
+      subtitleAr: 'أجهزة منزلية وشاشات',
       walkX: 10.5,
       order: 5,
-      color: '#2563EB',
+      color: '#B45309',
     },
     F: {
       code: 'F',
+      aisleNumber: 6,
       floor: 'F2',
       nameAr: 'ممر F',
+      floorDecalTitleAr: 'ممر F · رقم 6',
       subtitleAr: 'أدوات مطبخ ومنزل',
       walkX: 3.5,
       order: 6,
-      color: '#D97706',
+      color: '#C2410C',
     },
     G: {
       code: 'G',
+      aisleNumber: 7,
       floor: 'F2',
       nameAr: 'ممر G',
-      subtitleAr: 'ملابس ومفروشات · ألعاب ومكتبية',
+      floorDecalTitleAr: 'ممر G · رقم 7',
+      subtitleAr: 'ملابس ومفروشات · ألعاب',
       walkX: -3.5,
       order: 7,
-      color: '#DB2777',
+      color: '#C026D3',
     },
     H: {
       code: 'H',
+      aisleNumber: 8,
       floor: 'F2',
       nameAr: 'ممر H',
+      floorDecalTitleAr: 'ممر H · رقم 8',
       subtitleAr: 'منظفات وعبوات عائلية',
       walkX: -10.5,
       order: 8,
-      color: '#0D9488',
+      color: '#65A30D',
     },
   },
 
@@ -274,26 +290,72 @@ export const STORE_CONFIG = {
   },
 };
 
-// Category Visual Palette & Metadata spanning both F1 and F2
+// STRICT COLOR RULE: Blue (#2563EB) is strictly reserved EXCLUSIVELY for the Cashier / Checkout path & highlight.
+export const CASHIER_ROUTE_COLOR = '#2563EB';
+
+// Distinct Non-Blue / Non-Cyan contrast palette for active product departments
+export const NON_BLUE_CONTRAST_PALETTE = [
+  '#16A34A', // Emerald Green
+  '#7C3AED', // Royal Purple
+  '#EA580C', // Warm Orange
+  '#CA8A04', // Saffron Gold
+  '#DC2626', // Crimson Red
+  '#C026D3', // Deep Magenta
+  '#65A30D', // Olive Lime
+  '#E11D48', // Coral Rose
+  '#B45309', // Warm Bronze
+  '#9333EA', // Orchid Violet
+];
+
+// Category Visual Palette & Metadata spanning both F1 and F2 (Zero Blue / Zero Cyan!)
 export const CATEGORIES = [
-  { id: 'all', labelAr: 'الكل', floor: 'ALL', icon: '🏪', color: '#EA580C', bgLight: '#FFF7ED' },
+  { id: 'all', labelAr: 'الكل', floor: 'ALL', color: '#C2410C', bgLight: '#FFF7ED' },
   // Floor 1 Departments
-  { id: 'ألبان', labelAr: 'ألبان', floor: 'F1', icon: '🥛', color: '#0284C7', bgLight: '#F0F9FF' },
-  { id: 'مخبوزات', labelAr: 'مخبوزات', floor: 'F1', icon: '🥐', color: '#D97706', bgLight: '#FFFBEB' },
-  { id: 'فواكه', labelAr: 'فواكه وخضار', floor: 'F1', icon: '🍎', color: '#16A34A', bgLight: '#F0FDF4' },
-  { id: 'لحوم', labelAr: 'لحوم ودواجن', floor: 'F1', icon: '🥩', color: '#DC2626', bgLight: '#FEF2F2' },
-  { id: 'معلبات', labelAr: 'بقالة ومعلبات', floor: 'F1', icon: '🥫', color: '#EA580C', bgLight: '#FFF7ED' },
-  { id: 'مشروبات', labelAr: 'مشروبات', floor: 'F1', icon: '🧃', color: '#0D9488', bgLight: '#F0FDFA' },
-  { id: 'منظفات', labelAr: 'منظفات', floor: 'F1', icon: '🫧', color: '#7C3AED', bgLight: '#F5F3FF' },
+  { id: 'ألبان', labelAr: 'الألبان والجبنات', floor: 'F1', color: '#CA8A04', bgLight: '#FEFCE8' },
+  { id: 'مخبوزات', labelAr: 'المخبوزات', floor: 'F1', color: '#D97706', bgLight: '#FFFBEB' },
+  { id: 'فواكه', labelAr: 'الفواكه والخضار', floor: 'F1', color: '#16A34A', bgLight: '#F0FDF4' },
+  { id: 'لحوم', labelAr: 'اللحوم والدواجن', floor: 'F1', color: '#DC2626', bgLight: '#FEF2F2' },
+  { id: 'معلبات', labelAr: 'البقالة والمعلبات', floor: 'F1', color: '#EA580C', bgLight: '#FFF7ED' },
+  { id: 'مشروبات', labelAr: 'المشروبات', floor: 'F1', color: '#E11D48', bgLight: '#FFF1F2' },
+  { id: 'منظفات', labelAr: 'المنظفات', floor: 'F1', color: '#7C3AED', bgLight: '#F5F3FF' },
   // Floor 2 Departments
-  { id: 'أجهزة منزلية', labelAr: 'أجهزة منزلية', floor: 'F2', icon: '📺', color: '#2563EB', bgLight: '#EFF6FF' },
-  { id: 'أدوات مطبخ', labelAr: 'أدوات مطبخ', floor: 'F2', icon: '🍳', color: '#B45309', bgLight: '#FFFBEB' },
-  { id: 'عبوات عائلية', labelAr: 'عبوات عائلية', floor: 'F2', icon: '🧻', color: '#0F766E', bgLight: '#F0FDFA' },
-  { id: 'ملابس ومفروشات', labelAr: 'ملابس ومفروشات', floor: 'F2', icon: '👕', color: '#DB2777', bgLight: '#FDF2F8' },
-  { id: 'ألعاب ومكتبية', labelAr: 'ألعاب ومكتبية', floor: 'F2', icon: '🧸', color: '#9333EA', bgLight: '#FAF5FF' },
+  { id: 'أجهزة منزلية', labelAr: 'الأجهزة المنزلية', floor: 'F2', color: '#B45309', bgLight: '#FEF3C7' },
+  { id: 'أدوات مطبخ', labelAr: 'أدوات المطبخ', floor: 'F2', color: '#C2410C', bgLight: '#FFEDD5' },
+  { id: 'عبوات عائلية', labelAr: 'العبوات العائلية', floor: 'F2', color: '#65A30D', bgLight: '#F7FEE7' },
+  { id: 'ملابس ومفروشات', labelAr: 'الملابس والمفروشات', floor: 'F2', color: '#C026D3', bgLight: '#FDF4FF' },
+  { id: 'ألعاب ومكتبية', labelAr: 'الألعاب والمكتبية', floor: 'F2', color: '#9333EA', bgLight: '#FAF5FF' },
 ];
 
 export const CATEGORY_MAP = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
+
+/**
+ * Assigns a guaranteed unique, high-contrast NON-BLUE color to each active product category
+ * in a customer's route so multiple departments are always visually distinct at a glance,
+ * while strictly keeping Blue (#2563EB) reserved for الكاشير.
+ *
+ * @param {string[]} categoryIds
+ * @returns {Map<string, string>} categoryId -> hexColor
+ */
+export function resolveDepartmentRouteColors(categoryIds) {
+  const assigned = new Map();
+  const usedColors = new Set();
+
+  for (const catId of categoryIds) {
+    if (assigned.has(catId)) continue;
+    const preferred = CATEGORY_MAP[catId]?.color;
+    if (preferred && !usedColors.has(preferred)) {
+      assigned.set(catId, preferred);
+      usedColors.add(preferred);
+    } else {
+      const fallback =
+        NON_BLUE_CONTRAST_PALETTE.find((c) => !usedColors.has(c)) ||
+        NON_BLUE_CONTRAST_PALETTE[assigned.size % NON_BLUE_CONTRAST_PALETTE.length];
+      assigned.set(catId, fallback);
+      usedColors.add(fallback);
+    }
+  }
+  return assigned;
+}
 
 /**
  * Returns the exact 4 physical shelf deck surface heights (local Y in meters above floor slab)

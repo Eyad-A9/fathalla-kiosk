@@ -6,13 +6,13 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
     />
-    <title>فتح الله ماركت — دليل الاتجاهات والمسار الذكي ثلاثي الأبعاد</title>
+    <title>فتح الله ماركت — دليل الممرات والمسار الداخلي</title>
 
-    <!-- Arabic Typography: Cairo & Tajawal -->
+    <!-- RTL & Technical Typography (unslop rtl.md): IBM Plex Sans Arabic + IBM Plex Sans + IBM Plex Mono -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800&family=Tajawal:wght@400;500;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
 
@@ -30,15 +30,15 @@
   </head>
   <body>
     <div class="kiosk-shell">
-      <!-- ==================== RIGHT PANEL (39% Width): DUAL MODE PICKER & ROUTE TIMELINE ==================== -->
-      <aside class="kiosk-side-panel" aria-label="اختيار المنتجات وخط السير">
-        <!-- Brand Header + Theme Toggle -->
+      <!-- ==================== RIGHT PANEL (39% Width): DIRECTORY & ROUTE VIEW ==================== -->
+      <aside class="kiosk-side-panel" aria-label="دليل المنتجات وخط السير">
+        <!-- Quiet Architectural Header + Theme Switch -->
         <header class="panel-header">
           <div class="brand-identity">
-            <div class="brand-emblem">فتح الله</div>
+            <div class="brand-emblem" aria-hidden="true">فتح الله</div>
             <div class="brand-titles">
-              <h1>دليل الاتجاهات الذكي (F1 + F2)</h1>
-              <p id="headerSubtitleText">هايبر ماركت من دورين · مسار سريع وصورة بدون إنترنت</p>
+              <h1>فتح الله ماركت</h1>
+              <p id="headerSubtitleText">دليل الممرات والرفوف · الدور الأرضي والدور التاني</p>
             </div>
           </div>
 
@@ -46,14 +46,14 @@
             type="button"
             id="btnToggleTheme"
             class="btn-theme-toggle"
-            aria-label="تبديل الوضع الفاتح والليلي"
+            aria-label="تبديل المظهر الفاتح والداكن"
           >
-            <span id="themeToggleIcon">🌙</span>
-            <span id="themeToggleLabel">الوضع الليلي</span>
+            <span id="themeToggleIcon" class="icon-slot" aria-hidden="true"></span>
+            <span id="themeToggleLabel">داكن</span>
           </button>
         </header>
 
-        <!-- Dual Mode Segmented Selector: سلة التسوق vs المسار فقط (Min 48px Touch Target) -->
+        <!-- Dual Mode Segmented Control: سلة التسوق vs المسار فقط -->
         <div class="dual-mode-bar" role="tablist" aria-label="وضع الاستخدام">
           <button
             type="button"
@@ -62,7 +62,7 @@
             role="tab"
             aria-selected="true"
           >
-            <span>🛒</span>
+            <svg class="ui-svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2.5 3h2.6l2.2 11.2a2 2 0 0 0 2 1.6h8.8a2 2 0 0 0 1.9-1.5L21.5 7H6.2"/></svg>
             <span>سلة التسوق</span>
           </button>
           <button
@@ -72,21 +72,23 @@
             role="tab"
             aria-selected="false"
           >
-            <span>🧭</span>
+            <svg class="ui-svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18h4a3.5 3.5 0 0 0 0-7h-1a3.5 3.5 0 0 1 0-7h4"/></svg>
             <span>المسار فقط</span>
           </button>
         </div>
 
-        <!-- ==================== VIEW 1: PRODUCT / WAYPOINT PICKER ==================== -->
+        <!-- ==================== VIEW 1: PRODUCT & WAYPOINT DIRECTORY ==================== -->
         <div id="selectionView" class="panel-view">
-          <!-- Fast Search Input + Optional Instant Route CTA -->
-          <div class="search-bar-wrap">
+          <!-- Search Input Area + Integrated "الأكثر مبيعاً" (Best Sellers) Quick Suggestions -->
+          <div class="search-bar-wrap" id="searchAreaWrap">
             <div class="search-field">
-              <span class="search-icon" aria-hidden="true">🔍</span>
+              <span class="search-icon" aria-hidden="true">
+                <svg class="ui-svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              </span>
               <input
                 type="search"
                 id="kioskSearchInput"
-                placeholder="ابحث عن منتج (لبن، أرز، خلاط، طقم حلل، أريال)..."
+                placeholder="بحث باسم المنتج أو رقم الصف"
                 autocomplete="off"
               />
               <button
@@ -96,32 +98,39 @@
                 aria-label="مسح البحث"
                 hidden
               >
-                ✕
+                <svg class="ui-svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
               </button>
             </div>
 
-            <!-- Instant 1-Tap Route Bar shown in Route-Only mode while searching -->
+            <!-- Best Sellers ("الأكثر مبيعاً") inside Search Input Area when focused/empty -->
+            <div id="bestSellersPanel" class="best-sellers-panel" aria-label="الأكثر مبيعاً">
+              <div class="best-sellers-head">
+                <span class="best-sellers-title">الأكثر مبيعاً</span>
+                <span class="best-sellers-hint">اختيار سريع بدون كتابة</span>
+              </div>
+              <div id="bestSellersList" class="best-sellers-strip"></div>
+            </div>
+
+            <!-- Instant 1-Tap Route Bar shown in Route-Only mode while typing a search -->
             <button
               type="button"
               id="btnInstantSearchRoute"
               class="btn-instant-search-route"
               hidden
-            >
-              ⚡ اعرض المسار فوراً لأول نتيجة بحث
-            </button>
+            ></button>
           </div>
 
-          <!-- Quick Floor Filter + Department Category Chips -->
+          <!-- Floor Filter + Department Category Filter -->
           <div class="filters-section">
             <div class="catalog-floor-pills" role="group" aria-label="تصفية حسب الدور">
               <button type="button" class="cat-floor-pill is-active" data-cat-floor="ALL">
                 كل الأدوار (48)
               </button>
               <button type="button" class="cat-floor-pill" data-cat-floor="F1">
-                الدور الأرضي F1
+                الدور الأرضي <bdi>F1</bdi>
               </button>
               <button type="button" class="cat-floor-pill" data-cat-floor="F2">
-                الدور التاني F2
+                الدور التاني <bdi>F2</bdi>
               </button>
             </div>
 
@@ -132,12 +141,12 @@
             ></nav>
           </div>
 
-          <!-- Product List -->
+          <!-- Product Directory List -->
           <div class="catalog-scroll-area">
             <div id="catalogItemsList" class="catalog-list"></div>
           </div>
 
-          <!-- Selected Items / Waypoints Tray + Primary Action Bar -->
+          <!-- Selected Items Tray + Primary Route Action -->
           <div class="selected-tray">
             <div class="selected-tray-header">
               <div class="tray-summary-meta">
@@ -156,47 +165,50 @@
 
             <div class="tray-cta-row">
               <button type="button" id="btnShowEasyRoute" class="btn-primary-route">
-                <span>🧭</span>
-                <span id="primaryRouteBtnLabel">عرض أسرع مسار وفاتورة المواقع</span>
+                <svg class="ui-svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18h4a3.5 3.5 0 0 0 0-7h-1a3.5 3.5 0 0 1 0-7h4"/></svg>
+                <span id="primaryRouteBtnLabel">عرض المسار</span>
               </button>
               <button
                 type="button"
                 id="btnQuickSnapshotFromTray"
                 class="btn-quick-snapshot"
-                title="صورة المسار النهائي للتصوير أو التحميل"
+                title="صورة الخريطة للتصوير أو التحميل"
               >
-                📸 صورة الخريطة
+                <svg class="ui-svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7.5 6.5H4A2 2 0 0 0 2 8.5v9A2 2 0 0 0 4 19.5h16a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2h-3.5L14.5 4Z"/><circle cx="12" cy="12.5" r="3.5"/></svg>
+                <span>صورة الخريطة</span>
               </button>
             </div>
           </div>
         </div>
 
-        <!-- ==================== VIEW 2: STEP-BY-STEP MULTI-FLOOR WALKING ROUTE ==================== -->
+        <!-- ==================== VIEW 2: ROUTE VIEW ("عرض المسار") ==================== -->
         <div id="routeStepsView" class="panel-view route-view" hidden>
           <div class="route-view-header">
-            <div>
-              <h2 id="routeViewTitle">أسرع مسار تسوق بالترتيب</h2>
-              <p id="routeMetaSubtitle">اتبع الخط المضيء بالترتيب</p>
+            <div class="route-header-copy">
+              <h2 id="routeViewTitle">عرض المسار حسب الأقسام</h2>
+              <p id="routeMetaSubtitle">مرتب حسب القسم والممر</p>
             </div>
             <button type="button" id="btnEditSelection" class="btn-edit-list">
-              ✏️ تعديل الاختيارات
+              <svg class="ui-svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5Z"/></svg>
+              <span>تعديل القائمة</span>
             </button>
           </div>
 
+          <!-- Department-Grouped Large Visual Product Cards Container -->
           <div id="orderedStepsTimeline" class="route-timeline-scroll"></div>
 
           <div class="route-view-footer">
             <button type="button" id="btnOpenPrintModal" class="btn-snapshot-hero">
-              <span>📸</span>
-              <span id="btnOpenModalLabel">صورة المسار النهائي (للتصوير بدون إنترنت)</span>
+              <svg class="ui-svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7.5 6.5H4A2 2 0 0 0 2 8.5v9A2 2 0 0 0 4 19.5h16a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2h-3.5L14.5 4Z"/><circle cx="12" cy="12.5" r="3.5"/></svg>
+              <span id="btnOpenModalLabel">حفظ أو تصوير خريطة المسار</span>
             </button>
 
             <div class="route-secondary-btns">
               <button type="button" id="btnFullRouteOverview" class="btn-route-action btn-overview">
-                🌐 المسار كامل 3D
+                <span>المسار كامل</span>
               </button>
               <button type="button" id="btnNewShopper" class="btn-route-action btn-reset">
-                🔄 عميل جديد
+                <span>قائمة جديدة</span>
               </button>
             </div>
           </div>
@@ -205,47 +217,50 @@
 
       <!-- ==================== MAIN 3D TWO-FLOOR STORE STAGE (61% Width) ==================== -->
       <main class="kiosk-map-stage" aria-label="خريطة الفرع ثلاثية الأبعاد">
-        <!-- Top HUD: Floor Selector + Camera Presets + Dynamic Corridor Legend -->
+        <!-- Top HUD: Floor Isolation Selector + Camera Presets (including Cashier in Route Mode) + Color Legend -->
         <div class="map-hud-top">
-          <!-- Touch-Friendly Multi-Floor View Controls (Min 48px) -->
-          <div class="floor-view-bar" role="toolbar" aria-label="اختيار الدور على الخريطة">
-            <button type="button" class="btn-floor-view is-active" data-floor-view="F1">
-              الدور الأرضي (F1)
-            </button>
-            <button type="button" class="btn-floor-view" data-floor-view="F2">
-              الدور التاني (F2)
-            </button>
-            <button type="button" class="btn-floor-view" data-floor-view="BOTH">
-              🏢 عرض الدورين
-            </button>
+          <div class="hud-controls-row">
+            <!-- Strict Floor Isolation Controls (Min 48px) -->
+            <div class="floor-view-bar" role="toolbar" aria-label="اختيار الدور على الخريطة">
+              <button type="button" class="btn-floor-view is-active" data-floor-view="F1">
+                الدور الأرضي <bdi>F1</bdi>
+              </button>
+              <button type="button" class="btn-floor-view" data-floor-view="F2">
+                الدور التاني <bdi>F2</bdi>
+              </button>
+              <button type="button" class="btn-floor-view" data-floor-view="BOTH">
+                عرض الدورين
+              </button>
+            </div>
+
+            <!-- Camera & Destination Toolbar (Includes Cashier Button in Route Mode) -->
+            <div class="camera-presets-bar" role="toolbar" aria-label="زوايا الخريطة والكاشير">
+              <button type="button" class="btn-cam-preset" data-cam-preset="overview">
+                نظرة عامة
+              </button>
+              <button type="button" class="btn-cam-preset" data-cam-preset="entrance">
+                المدخل
+              </button>
+              <button type="button" class="btn-cam-preset" data-cam-preset="escalator">
+                السلم الكهربائي
+              </button>
+              <button
+                type="button"
+                class="btn-cam-preset btn-cashier-top"
+                id="btnTopCashier"
+                data-cam-preset="checkout"
+              >
+                <i class="cashier-swatch-dot" aria-hidden="true"></i>
+                <span>الكاشير</span>
+              </button>
+              <button type="button" class="btn-cam-preset is-active" data-cam-preset="reset">
+                ضبط
+              </button>
+            </div>
           </div>
 
-          <!-- Camera Presets -->
-          <div class="camera-presets-bar" role="toolbar" aria-label="زوايا الكاميرا">
-            <button type="button" class="btn-cam-preset" data-cam-preset="overview">
-              🌐 نظرة عامة
-            </button>
-            <button type="button" class="btn-cam-preset" data-cam-preset="entrance">
-              🚪 المدخل
-            </button>
-            <button type="button" class="btn-cam-preset" data-cam-preset="escalator">
-              🪜 السلم الكهربائي
-            </button>
-            <button
-              type="button"
-              class="btn-cam-preset"
-              id="btnPresetCheckout"
-              data-cam-preset="checkout"
-            >
-              💳 الكاشير
-            </button>
-            <button type="button" class="btn-cam-preset is-active" data-cam-preset="reset">
-              🎯 ضبط
-            </button>
-          </div>
-
-          <!-- Dynamic Corridor Legend -->
-          <div id="corridorLegendBar" class="corridor-legend-bar" aria-hidden="true"></div>
+          <!-- Compact Active Color Legend (Department Non-Blue Colors + Blue = الكاشير) -->
+          <div id="corridorLegendBar" class="corridor-legend-bar" aria-label="دليل ألوان المسارات"></div>
         </div>
 
         <!-- Touch Zoom Controls -->
@@ -261,7 +276,7 @@
         <div id="threeCanvasHost" class="three-canvas-host"></div>
         <div id="threeLabelsOverlay" class="three-labels-overlay"></div>
 
-        <!-- Bottom Route Summary Pill on 3D Map -->
+        <!-- Quiet Bottom Route Summary Bar on 3D Map -->
         <div id="mapRouteStatusBanner" class="map-route-pill" hidden></div>
       </main>
     </div>

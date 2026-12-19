@@ -22,6 +22,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
   STORE_CONFIG,
   BAY_REGISTRY,
+  CASHIER_ROUTE_COLOR,
   getBayShelfDeckHeights,
 } from '../data/storeLayout.js';
 
@@ -81,6 +82,13 @@ export class StoreScene {
     this.targetF2Y = STORE_CONFIG.floors.F2.baseY;
     this.currentF2Y = STORE_CONFIG.floors.F2.baseY;
     this._lastBuiltConnectorHeight = -1;
+    this.cashierHighlighted = false;
+
+    // Calm Elevator Schedule: stationary at floor, single smooth trip once every 180s (3 minutes)
+    this.elevatorRestingFloor = 0;
+    this.elevatorNextTripAt = 180;
+    this.elevatorTripDuration = 4.5;
+    this.elevatorTripState = null;
 
     this.clock = new THREE.Clock();
     this.disposed = false;
@@ -104,7 +112,7 @@ export class StoreScene {
     this._buildFloor1ShellAndLandmarks();
     this._buildFloor2ShellAndAtrium();
     this._buildAllDeterministicBaysAndInstancedStock();
-    this._buildCorridorHangingSigns();
+    this._buildCorridorFloorDecals();
     this._rebuildVerticalConnectors(this.currentF2Y);
 
     this.floorGroups.F1.add(this.floorMarkersGroups.F1, this.floorRouteGroups.F1);
@@ -336,33 +344,41 @@ export class StoreScene {
   }
 
   /**
-   * Switches between 'F1' (Ground Floor), 'F2' (Second Floor), and 'BOTH' (Dual-Floor Exploded Cutaway).
+   * Switches between 'F1' (Strict Ground Floor Isolation), 'F2' (Strict Second Floor Isolation),
+   * and 'BOTH' (Explicit Dual-Floor Exploded Cutaway).
    */
   setFloorView(mode, { flyCamera = true } = {}) {
     const valid = ['F1', 'F2', 'BOTH'].includes(mode) ? mode : 'F1';
     this.floorView = valid;
 
     if (valid === 'F1') {
+      // STRICT F1 ISOLATION: Render ONLY Floor 1; hide Floor 2 and multi-floor shafts completely
       this.floorGroups.F1.visible = true;
       this.floorGroups.F2.visible = false;
+      this.verticalConnectorsGroup.visible = false;
+      this.verticalRouteGroup.visible = false;
       this.targetF2Y = STORE_CONFIG.floors.F2.baseY;
       this.themeMaterials.floorF2.opacity = 1.0;
       this.themeMaterials.slabUndersideF2.opacity = 1.0;
       this.themeMaterials.wallF2.opacity = 1.0;
     } else if (valid === 'F2') {
-      // Keep F1 shell subtly visible below for realistic 2-story grounding while showing F2 solid at Y=4.8
-      this.floorGroups.F1.visible = true;
+      // STRICT F2 ISOLATION: Completely hide Floor 1 & multi-floor shafts; render ONLY Floor 2 standalone
+      this.floorGroups.F1.visible = false;
       this.floorGroups.F2.visible = true;
+      this.verticalConnectorsGroup.visible = false;
+      this.verticalRouteGroup.visible = false;
       this.targetF2Y = STORE_CONFIG.floors.F2.baseY;
-      this.themeMaterials.floorF2.opacity = 0.97;
-      this.themeMaterials.slabUndersideF2.opacity = 0.95;
+      this.themeMaterials.floorF2.opacity = 1.0;
+      this.themeMaterials.slabUndersideF2.opacity = 1.0;
       this.themeMaterials.wallF2.opacity = 1.0;
     } else {
-      // 'BOTH': Exploded Dual-Floor View (F2 floats to Y=9.2 with semi-transparent cutaway floor slab!)
+      // 'BOTH': Explicit Dual-Floor View (F1 + F2 exploded cutaway + 3D Escalators & Elevator)
       this.floorGroups.F1.visible = true;
       this.floorGroups.F2.visible = true;
+      this.verticalConnectorsGroup.visible = true;
+      this.verticalRouteGroup.visible = true;
       this.targetF2Y = STORE_CONFIG.floors.F2.explodedY;
-      this.themeMaterials.floorF2.opacity = 0.56;
+      this.themeMaterials.floorF2.opacity = 0.58;
       this.themeMaterials.slabUndersideF2.opacity = 0.25;
       this.themeMaterials.wallF2.opacity = 0.55;
     }
@@ -376,6 +392,22 @@ export class StoreScene {
       else if (valid === 'F2') this.flyToPreset('overviewF2');
       else this.flyToPreset('overviewBoth');
     }
+  }
+
+  /**
+   * Explicitly toggles 3D Cashier / Checkout zone highlight in Reserved Blue (#2563EB).
+   */
+  setCashierHighlight(active) {
+    this.cashierHighlighted = Boolean(active);
+    this._syncCashierHighlightVisibility();
+    this._rebuildHTMLOverlays();
+  }
+
+  _syncCashierHighlightVisibility() {
+    if (!this.cashierHighlightGroup) return;
+    const show =
+      this.cashierHighlighted || Boolean(this.routeActive && this.lastRouteData?.includeCheckout);
+    this.cashierHighlightGroup.visible = show;
   }
 
   _syncInteractiveHitboxes() {
@@ -527,11 +559,11 @@ export class StoreScene {
       f1.add(mat);
     };
 
-    addFloorZone(11.2, 3.8, 8.2, 6.2, 0x22c55e, 0.14); // Produce
-    addFloorZone(11.2, -3.8, 8.2, 6.2, 0xf59e0b, 0.14); // Bakery
-    addFloorZone(-4.5, -10.1, 7.8, 3.1, 0x38bdf8, 0.19); // Dairy
-    addFloorZone(3.0, -10.1, 7.5, 3.1, 0xf87171, 0.17); // Butchery
-    addFloorZone(-10.8, 0.0, 8.0, 13.5, 0xa78bfa, 0.09); // Detergents
+    addFloorZone(11.2, 3.8, 8.2, 6.2, 0x22c55e, 0.12); // Produce
+    addFloorZone(11.2, -3.8, 8.2, 6.2, 0xf59e0b, 0.12); // Bakery
+    addFloorZone(-4.5, -10.1, 7.8, 3.1, 0xeab308, 0.14); // Dairy & Cheese (Warm Gold)
+    addFloorZone(3.0, -10.1, 7.5, 3.1, 0xf87171, 0.14); // Butchery
+    addFloorZone(-10.8, 0.0, 8.0, 13.5, 0xa78bfa, 0.08); // Detergents
 
     // Cutaway Perimeter Walls
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(35.8, 3.8, 0.35), m.wall);
@@ -594,7 +626,7 @@ export class StoreScene {
 
     addWallBanner(f1, 10.6, 2.95, -12.08, 0, 'مخبوزات وفرن فتح الله', 'FRESH BAKERY & PASTRY', '#D97706');
     addWallBanner(f1, 3.0, 2.95, -12.08, 0, 'جزارة اللحوم والدواجن', 'FRESH BUTCHERY & POULTRY', '#DC2626');
-    addWallBanner(f1, -4.5, 2.95, -12.08, 0, 'ثلاجات الألبان والأجبان', 'CHILLED DAIRY & CHEESE', '#0284C7');
+    addWallBanner(f1, -4.5, 2.95, -12.08, 0, 'ثلاجات الألبان والجبنات', 'CHILLED DAIRY & CHEESE', '#CA8A04');
     addWallBanner(f1, -11.8, 2.95, -12.08, 0, 'المنظفات والعناية اليومية', 'DAILY CLEANING & PAPER', '#7C3AED');
     addWallBanner(f1, 15.78, 2.9, 3.8, -Math.PI / 2, 'الفواكه والخضروات الطازجة', 'FRESH PRODUCE MARKET', '#16A34A');
 
@@ -787,8 +819,8 @@ export class StoreScene {
       width: 560,
       height: 140,
       bg: '#0F172A',
-      accent: '#EA580C',
-      titleAr: 'الكاشير والمحاسبة (١ – ٥)',
+      accent: CASHIER_ROUTE_COLOR,
+      titleAr: 'الكاشير والمحاسبة (1 – 5)',
       subtitleAr: 'CHECKOUT COUNTERS & EXIT',
     });
     const chkBanner = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.92, 0.16), this.themeMaterials.trimNavy);
@@ -802,6 +834,32 @@ export class StoreScene {
     chkFace2.position.z = 10.51;
     chkFace2.rotation.y = Math.PI;
     targetGroup.add(chkBanner, chkFace1, chkFace2);
+
+    // Reserved Blue (#2563EB) Cashier Zone Highlight Pad & Outline
+    this.cashierHighlightGroup = new THREE.Group();
+    const cashierPad = new THREE.Mesh(
+      new THREE.PlaneGeometry(11.8, 3.5),
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(CASHIER_ROUTE_COLOR),
+        transparent: true,
+        opacity: 0.24,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    cashierPad.rotation.x = -Math.PI / 2;
+    cashierPad.position.set(-4.8, 0.026, 10.45);
+    this.cashierHighlightGroup.add(cashierPad);
+
+    const cashierBorderEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(11.84, 0.08, 3.54));
+    const cashierBorderLine = new THREE.LineSegments(
+      cashierBorderEdges,
+      new THREE.LineBasicMaterial({ color: new THREE.Color(CASHIER_ROUTE_COLOR) })
+    );
+    cashierBorderLine.position.set(-4.8, 0.05, 10.45);
+    this.cashierHighlightGroup.add(cashierBorderLine);
+    this.cashierHighlightGroup.visible = false;
+    targetGroup.add(this.cashierHighlightGroup);
   }
 
   /**
@@ -884,10 +942,10 @@ export class StoreScene {
       f2.add(mat);
     };
 
-    addF2Zone(10.8, 0.0, 8.2, 13.8, 0x2563eb); // Corridor E: Electronics & Appliances
-    addF2Zone(3.5, 0.0, 6.2, 13.8, 0xd97706); // Corridor F: Kitchenware
-    addF2Zone(-3.5, 0.0, 6.2, 13.8, 0xdb2777); // Corridor G: Apparel & Toys
-    addF2Zone(-10.8, 0.0, 8.2, 13.8, 0x0d9488); // Corridor H: Bulk Family Packs
+    addF2Zone(10.8, 0.0, 8.2, 13.8, 0xb45309); // Corridor E: Electronics & Appliances (Bronze)
+    addF2Zone(3.5, 0.0, 6.2, 13.8, 0xc2410c); // Corridor F: Kitchenware (Vermilion)
+    addF2Zone(-3.5, 0.0, 6.2, 13.8, 0xc026d3); // Corridor G: Apparel & Toys (Magenta)
+    addF2Zone(-10.8, 0.0, 8.2, 13.8, 0x65a30d); // Corridor H: Bulk Family Packs (Olive)
 
     // F2 Cutaway Perimeter Walls (slightly lower 3.2m cutaway for airy overview visibility)
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(35.8, 3.2, 0.32), m.wallF2);
@@ -925,10 +983,10 @@ export class StoreScene {
       f2.add(sign);
     };
 
-    addBannerF2(10.6, 2.55, -12.08, 0, 'الأجهزة المنزلية والشاشات (F2)', 'APPLIANCES & SMART TVs', '#2563EB');
-    addBannerF2(3.0, 2.55, -12.08, 0, 'أدوات المطبخ والمائدة (F2)', 'KITCHENWARE & COOKWARE', '#D97706');
-    addBannerF2(-4.5, 2.55, -12.08, 0, 'ملابس ومفروشات وألعاب (F2)', 'TEXTILES, APPAREL & TOYS', '#DB2777');
-    addBannerF2(-11.8, 2.55, -12.08, 0, 'منظفات وعبوات التوفير (F2)', 'BULK CLEANING & PAPER', '#0D9488');
+    addBannerF2(10.6, 2.55, -12.08, 0, 'الأجهزة المنزلية والشاشات (F2)', 'APPLIANCES & SMART TVs', '#B45309');
+    addBannerF2(3.0, 2.55, -12.08, 0, 'أدوات المطبخ والمائدة (F2)', 'KITCHENWARE & COOKWARE', '#C2410C');
+    addBannerF2(-4.5, 2.55, -12.08, 0, 'ملابس ومفروشات وألعاب (F2)', 'TEXTILES, APPAREL & TOYS', '#C026D3');
+    addBannerF2(-11.8, 2.55, -12.08, 0, 'منظفات وعبوات التوفير (F2)', 'BULK CLEANING & PAPER', '#65A30D');
   }
 
   /**
@@ -1064,9 +1122,9 @@ export class StoreScene {
       xEnd: vc.escalatorUp.f2Visual.x,
       yEnd: floor2Height,
       zCenter: vc.escalatorUp.f1Visual.z,
-      accentHex: 0x10b981,
+      accentHex: 0x16a34a,
       labelAr: 'سلم صعود للدور التاني',
-      badgeAr: 'F2 ⬆',
+      badgeAr: 'F2',
     });
 
     // 2. DOWN Escalator: F2 (X=6.85, Y=floor2Height, Z=11.25) -> F1 (X=2.55, Y=0, Z=11.25)
@@ -1076,9 +1134,9 @@ export class StoreScene {
       xEnd: vc.escalatorDown.f1Visual.x,
       yEnd: 0,
       zCenter: vc.escalatorDown.f2Visual.z,
-      accentHex: 0xf59e0b,
+      accentHex: 0xd97706,
       labelAr: 'سلم نزول للدور الأرضي',
-      badgeAr: 'F1 ⬇',
+      badgeAr: 'F1',
     });
 
     // 3. 3D GLASS ELEVATOR SHAFT & CABIN (X = -13.0, Z = 10.85, spanning F1 <-> F2)
@@ -1144,10 +1202,10 @@ export class StoreScene {
       const headerTex = this._createSignTexture({
         width: 340,
         height: 96,
-        bg: '#0F172A',
-        accent: '#0284C7',
+        bg: '#18181B',
+        accent: '#71717A',
         titleAr: idx === 0 ? 'المصعد · صعود F2' : 'المصعد · نزول F1',
-        badgeText: '🛗',
+        badgeText: idx === 0 ? 'F2' : 'F1',
       });
       const headerSign = new THREE.Mesh(
         new THREE.PlaneGeometry(1.85, 0.52),
@@ -1359,7 +1417,7 @@ export class StoreScene {
 
         const canopy = new THREE.Mesh(
           new THREE.BoxGeometry(w + 0.02, 0.2, d * 0.88),
-          new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35 })
+          new THREE.MeshStandardMaterial({ color: 0xca8a04, roughness: 0.4 })
         );
         canopy.position.set(0, 2.16, 0.04);
         bayGroup.add(canopy);
@@ -1563,48 +1621,169 @@ export class StoreScene {
     });
   }
 
-  _buildCorridorHangingSigns() {
+  /**
+   * Builds flat floor-mounted aisle labels/decals directly on the floor at the entrance
+   * and mid/rear intersections of every corridor (replacing all hanging overhead signs).
+   */
+  _createFloorDecalTexture({ titleAr, subtitleAr, badgeCode, accentColor, compact = false }) {
+    const width = compact ? 420 : 560;
+    const height = compact ? 136 : 196;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+
+    // Architectural dark-graphite floor plate with crisp rounded corners
+    ctx.fillStyle = 'rgba(20, 20, 22, 0.92)';
+    ctx.beginPath();
+    ctx.roundRect(4, 4, width - 8, height - 8, 18);
+    ctx.fill();
+
+    // Subtle hairline border
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(4, 4, width - 8, height - 8, 18);
+    ctx.stroke();
+
+    // Department/corridor accent bar on right edge (RTL start)
+    const badgeW = compact ? 92 : 116;
+    ctx.fillStyle = accentColor;
+    ctx.beginPath();
+    ctx.roundRect(width - badgeW - 14, 14, badgeW, height - 28, 12);
+    ctx.fill();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `600 ${compact ? 38 : 48}px "IBM Plex Sans", "IBM Plex Sans Arabic", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(badgeCode, width - badgeW / 2 - 14, height / 2 + 1);
+
+    const textCenterX = (width - badgeW - 24) / 2 + 8;
+    ctx.fillStyle = '#FAFAFA';
+    ctx.font = `600 ${compact ? 31 : 38}px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
+    ctx.fillText(titleAr, textCenterX, subtitleAr && !compact ? height * 0.42 : height * 0.52);
+
+    if (subtitleAr && !compact) {
+      ctx.fillStyle = '#D4D4D8';
+      ctx.font = '500 22px "IBM Plex Sans Arabic", "Tajawal", sans-serif';
+      ctx.fillText(subtitleAr, textCenterX, height * 0.75);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    return tex;
+  }
+
+  _buildCorridorFloorDecals() {
     Object.values(STORE_CONFIG.corridors).forEach((corr) => {
       const targetFloorGroup = this.floorGroups[corr.floor];
-      const signTex = this._createSignTexture({
-        width: 600,
-        height: 168,
-        bg: '#0F172A',
-        accent: corr.color,
-        titleAr: `${corr.nameAr} (${corr.floor})`,
+      const titleText = corr.floorDecalTitleAr || `${corr.nameAr} · رقم ${corr.order}`;
+
+      // 1. Primary Front-Entrance Floor Decal (Z = +6.85, angled flat for top-down reading)
+      const entranceTex = this._createFloorDecalTexture({
+        titleAr: titleText,
         subtitleAr: corr.subtitleAr,
-        badgeText: corr.code,
+        badgeCode: `${corr.code}${corr.order}`,
+        accentColor: corr.color,
+        compact: false,
       });
 
-      [4.2, -4.0].forEach((sz) => {
-        const holder = new THREE.Group();
-        holder.position.set(corr.walkX, 3.32, sz);
-
-        const board = new THREE.Mesh(
-          new THREE.BoxGeometry(2.85, 0.78, 0.1),
-          new THREE.MeshStandardMaterial({ color: 0x0f172a })
-        );
-        const frontFace = new THREE.Mesh(
-          new THREE.PlaneGeometry(2.78, 0.74),
-          new THREE.MeshBasicMaterial({ map: signTex })
-        );
-        frontFace.position.z = 0.056;
-        const backFace = frontFace.clone();
-        backFace.position.z = -0.056;
-        backFace.rotation.y = Math.PI;
-
-        [-1.1, 1.1].forEach((wx) => {
-          const wire = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.015, 0.015, 0.8, 6),
-            new THREE.MeshBasicMaterial({ color: 0x94a3b8 })
-          );
-          wire.position.set(wx, 0.75, 0);
-          holder.add(wire);
-        });
-
-        holder.add(board, frontFace, backFace);
-        targetFloorGroup.add(holder);
+      const entranceMat = new THREE.MeshBasicMaterial({
+        map: entranceTex,
+        transparent: true,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       });
+
+      const entranceDecal = new THREE.Mesh(new THREE.PlaneGeometry(2.48, 0.88), entranceMat);
+      entranceDecal.rotation.x = -Math.PI / 2;
+      entranceDecal.position.set(corr.walkX, 0.017, 6.85);
+      targetFloorGroup.add(entranceDecal);
+
+      // 2. Compact Center & Rear Aisle Floor Decals (Z = 0.0 and Z = -6.85)
+      const compactTex = this._createFloorDecalTexture({
+        titleAr: titleText,
+        subtitleAr: '',
+        badgeCode: corr.code,
+        accentColor: corr.color,
+        compact: true,
+      });
+
+      const compactMat = new THREE.MeshBasicMaterial({
+        map: compactTex,
+        transparent: true,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+
+      [0.0, -6.85].forEach((dz) => {
+        const midDecal = new THREE.Mesh(new THREE.PlaneGeometry(1.96, 0.64), compactMat);
+        midDecal.rotation.x = -Math.PI / 2;
+        midDecal.position.set(corr.walkX, 0.017, dz);
+        targetFloorGroup.add(midDecal);
+      });
+    });
+
+    // Flat portal floor decals for Escalator & Elevator on each floor so isolated F1/F2 views stay clear
+    const vc = STORE_CONFIG.verticalConnectors;
+    [
+      {
+        floor: 'F1',
+        x: 4.7,
+        z: 9.7,
+        titleAr: 'السلم الكهربائي · الدور 2',
+        code: 'F2',
+        color: '#52525B',
+      },
+      {
+        floor: 'F2',
+        x: 4.7,
+        z: 9.0,
+        titleAr: 'السلم الكهربائي · الدور 1',
+        code: 'F1',
+        color: '#52525B',
+      },
+      {
+        floor: 'F1',
+        x: vc.elevator.f1Point.x,
+        z: 9.6,
+        titleAr: 'المصعد الكهربائي',
+        code: 'F2',
+        color: '#52525B',
+      },
+      {
+        floor: 'F2',
+        x: vc.elevator.f2Point.x,
+        z: 9.6,
+        titleAr: 'المصعد الكهربائي',
+        code: 'F1',
+        color: '#52525B',
+      },
+    ].forEach((portal) => {
+      const pTex = this._createFloorDecalTexture({
+        titleAr: portal.titleAr,
+        subtitleAr: '',
+        badgeCode: portal.code,
+        accentColor: portal.color,
+        compact: true,
+      });
+      const pMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.1, 0.66),
+        new THREE.MeshBasicMaterial({
+          map: pTex,
+          transparent: true,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+        })
+      );
+      pMesh.rotation.x = -Math.PI / 2;
+      pMesh.position.set(portal.x, 0.017, portal.z);
+      this.floorGroups[portal.floor].add(pMesh);
     });
   }
 
@@ -1657,10 +1836,11 @@ export class StoreScene {
     cartEntries.forEach((entry) => {
       this.selectedCartMap.set(entry.product.id, entry);
       const bCode = entry.product.bayCode;
+      const entryColor = entry.routeColor || entry.product.categoryColor || '#EA580C';
       if (!activeBays.has(bCode)) {
         activeBays.set(bCode, {
           entries: [],
-          color: entry.product.categoryColor || '#EA580C',
+          color: entryColor,
         });
       }
       activeBays.get(bCode).entries.push(entry);
@@ -1668,7 +1848,7 @@ export class StoreScene {
 
     const isDark = this.theme === 'dark';
 
-    // 1. Subtle Floor Pad indicators in front of active/hovered bays
+    // 1. Subtle Floor Pad indicators in front of active/hovered bays (Strictly Non-Blue for products!)
     for (const [bayCode, bayData] of this.bayGroups.entries()) {
       const activeInfo = activeBays.get(bayCode);
       const isHovered =
@@ -1678,13 +1858,13 @@ export class StoreScene {
 
       if (isFocused || activeInfo) {
         const hexColor = new THREE.Color(
-          isFocused ? '#EA580C' : activeInfo ? activeInfo.color : '#EA580C'
+          activeInfo ? activeInfo.color : this.focusedProduct?.categoryColor || '#EA580C'
         );
         bayData.floorPad.material.color.copy(hexColor);
         bayData.floorPad.material.opacity = isDark ? 0.85 : 0.72;
       } else if (isHovered) {
-        bayData.floorPad.material.color.setHex(0x0ea5e9);
-        bayData.floorPad.material.opacity = isDark ? 0.65 : 0.48;
+        bayData.floorPad.material.color.setHex(0xd97706);
+        bayData.floorPad.material.opacity = isDark ? 0.62 : 0.45;
       } else {
         bayData.floorPad.material.opacity = 0.0;
       }
@@ -1739,15 +1919,16 @@ export class StoreScene {
       targetMarkers.add(stripHolder);
     };
 
-    const addExactSlotHighlightAndPin = (product, { isFocused = false, isPreviewOnly = false } = {}) => {
+    const addExactSlotHighlightAndPin = (
+      product,
+      { isFocused = false, isPreviewOnly = false, customColor = null } = {}
+    ) => {
       const targetMarkers = this.floorMarkersGroups[product.floor || 'F1'];
       const localPos = product.localCoordinates || product.coordinates;
       const { x, y, z } = localPos;
-      const colorHex = isFocused
-        ? '#F97316'
-        : isPreviewOnly
-        ? '#0EA5E9'
-        : product.categoryColor || '#10B981';
+      const colorHex =
+        customColor ||
+        (isPreviewOnly ? '#D97706' : product.categoryColor || '#16A34A');
       const color = new THREE.Color(colorHex);
 
       // A. Highlight the exact shelf level strip on the rack
@@ -1809,10 +1990,13 @@ export class StoreScene {
       });
     };
 
-    // Render selected cart/route items
+    // Render selected cart/route items with their assigned non-blue department route color
     cartEntries.forEach((entry) => {
       const isFocused = this.focusedProduct && this.focusedProduct.id === entry.product.id;
-      addExactSlotHighlightAndPin(entry.product, { isFocused });
+      addExactSlotHighlightAndPin(entry.product, {
+        isFocused,
+        customColor: entry.routeColor || entry.product.categoryColor,
+      });
     });
 
     // Render focused product even if not yet selected
@@ -1829,16 +2013,17 @@ export class StoreScene {
       addExactSlotHighlightAndPin(this.panelHoveredProduct, { isPreviewOnly: true });
     }
 
-    // Render 3D pointer-hovered exact shelf level strip!
+    // Render 3D pointer-hovered exact shelf level strip (Warm Amber — never Blue!)
     if (this.hoveredBayCode && this.hoveredShelfLevel) {
-      addExactShelfLevelStrip(this.hoveredBayCode, this.hoveredShelfLevel, '#0EA5E9', false);
+      addExactShelfLevelStrip(this.hoveredBayCode, this.hoveredShelfLevel, '#D97706', false);
     }
 
     this._rebuildHTMLOverlays();
   }
 
   /**
-   * Renders the animated glowing floor path across Floor 1, Floor 2, and Vertical Connectors!
+   * Renders department-color-coded 3D route segments across Floor 1, Floor 2, and Vertical Connectors,
+   * reserving Blue (CASHIER_ROUTE_COLOR = '#2563EB') EXCLUSIVELY for the Cashier route & finish medallion!
    */
   drawWayfindingRoute(routeData) {
     this._clearGroup(this.floorRouteGroups.F1);
@@ -1852,6 +2037,7 @@ export class StoreScene {
 
     if (!routeData || (!hasF1Segs && !hasF2Segs)) {
       this.routeActive = false;
+      this._syncCashierHighlightVisibility();
       this._rebuildHTMLOverlays();
       return;
     }
@@ -1860,27 +2046,28 @@ export class StoreScene {
     this.lastRouteStops = routeData.stops || [];
     const isDark = this.theme === 'dark';
 
-    const buildFloorSegmentTube = (targetGroup, points, isReturnCheckout = false) => {
+    const buildFloorSegmentTube = (targetGroup, points, segColorHex) => {
       if (!points || points.length < 2) return;
+      const resolvedHex = segColorHex || '#16A34A';
       const pts3D = points.map((pt) => new THREE.Vector3(pt.x, 0.055, pt.z));
       const curve = new THREE.CatmullRomCurve3(pts3D, false, 'catmullrom', 0.12);
       const totalLen = curve.getLength();
-      const tubularSegments = Math.max(48, Math.round(totalLen * 7));
+      const tubularSegments = Math.max(36, Math.round(totalLen * 7));
 
-      const glowTubeGeo = new THREE.TubeGeometry(curve, tubularSegments, 0.3, 8, false);
+      const glowTubeGeo = new THREE.TubeGeometry(curve, tubularSegments, 0.29, 8, false);
       glowTubeGeo.scale(1, 0.09, 1);
       const glowMat = new THREE.MeshBasicMaterial({
-        color: isReturnCheckout ? 0xf59e0b : 0x10b981,
+        color: new THREE.Color(resolvedHex),
         transparent: true,
-        opacity: isDark ? 0.56 : 0.36,
+        opacity: isDark ? 0.52 : 0.34,
         depthWrite: false,
       });
       const glowMesh = new THREE.Mesh(glowTubeGeo, glowMat);
       glowMesh.position.y = 0.025;
       targetGroup.add(glowMesh);
 
-      const chevronTex = this._createAnimatedChevronTexture(isReturnCheckout);
-      chevronTex.repeat.set(Math.max(4, totalLen * 0.95), 1);
+      const chevronTex = this._createAnimatedChevronTexture(resolvedHex);
+      chevronTex.repeat.set(Math.max(3, totalLen * 0.95), 1);
       this.activeRouteTextures.push(chevronTex);
 
       const coreTubeGeo = new THREE.TubeGeometry(curve, tubularSegments, 0.155, 8, false);
@@ -1893,23 +2080,26 @@ export class StoreScene {
       targetGroup.add(coreMesh);
     };
 
-    // 1. Render F1 & F2 floor walkway route ribbons
+    // 1. Render F1 & F2 department-colored (and Blue Cashier) route ribbons
     (routeData.floorSegments.F1 || []).forEach((seg) => {
-      buildFloorSegmentTube(this.floorRouteGroups.F1, seg.points, seg.phase === 'f1-checkout');
+      const segColor = seg.isCashier ? CASHIER_ROUTE_COLOR : seg.color || '#16A34A';
+      buildFloorSegmentTube(this.floorRouteGroups.F1, seg.points, segColor);
     });
     (routeData.floorSegments.F2 || []).forEach((seg) => {
-      buildFloorSegmentTube(this.floorRouteGroups.F2, seg.points, false);
+      const segColor = seg.isCashier ? CASHIER_ROUTE_COLOR : seg.color || '#B45309';
+      buildFloorSegmentTube(this.floorRouteGroups.F2, seg.points, segColor);
     });
 
-    // 2. Numbered 3D Stop Medallions on each stop's respective floor + leader line right up to the exact shelf level!
+    // 2. Numbered 3D Stop Medallions tinted in each stop's non-blue department routeColor
     (routeData.stops || []).forEach((stop) => {
       const targetGroup = this.floorRouteGroups[stop.floor || 'F1'];
       const { x, z } = stop.walkPoint;
+      const stopColorHex = stop.routeColor || '#EA580C';
 
       const stopDiscTex = this._createSignTexture({
         width: 128,
         height: 128,
-        bg: '#EA580C',
+        bg: stopColorHex,
         accent: '#FFFFFF',
         titleAr: String(stop.stopNumber),
         borderRadius: 64,
@@ -1924,9 +2114,9 @@ export class StoreScene {
       targetGroup.add(disc);
 
       const outerRing = new THREE.Mesh(
-        new THREE.RingGeometry(0.48, 0.63, 28),
+        new THREE.RingGeometry(0.48, 0.62, 28),
         new THREE.MeshBasicMaterial({
-          color: 0xf97316,
+          color: new THREE.Color(stopColorHex),
           side: THREE.DoubleSide,
           transparent: true,
           opacity: 0.9,
@@ -1936,7 +2126,6 @@ export class StoreScene {
       outerRing.position.set(x, 0.078, z);
       targetGroup.add(outerRing);
 
-      // Leader line from walkway stop medallion into the exact shelf slot height
       const rx = stop.rackPosition.x;
       const ry = stop.rackPosition.y;
       const rz = stop.rackPosition.z;
@@ -1947,12 +2136,16 @@ export class StoreScene {
       ];
       const linkLine = new THREE.Line(
         new THREE.BufferGeometry().setFromPoints(linkPts),
-        new THREE.LineBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.9 })
+        new THREE.LineBasicMaterial({
+          color: new THREE.Color(stopColorHex),
+          transparent: true,
+          opacity: 0.9,
+        })
       );
       targetGroup.add(linkLine);
     });
 
-    // 3. Final Destination Medallion (Checkout on F1 in Cart mode, or Final Stop in Route-Only mode)
+    // 3. Cashier Destination Medallion in Reserved Blue (#2563EB) whenever Checkout is included
     if (routeData.includeCheckout) {
       const f1Segs = routeData.floorSegments.F1 || [];
       const lastSeg = f1Segs[f1Segs.length - 1];
@@ -1961,31 +2154,26 @@ export class StoreScene {
         const finishTex = this._createSignTexture({
           width: 160,
           height: 160,
-          bg: '#059669',
+          bg: CASHIER_ROUTE_COLOR,
           accent: '#FFFFFF',
-          titleAr: '✓',
+          titleAr: 'كاشير',
           borderRadius: 80,
         });
         const finishDisc = new THREE.Mesh(
-          new THREE.CircleGeometry(0.52, 28),
+          new THREE.CircleGeometry(0.56, 28),
           new THREE.MeshBasicMaterial({ map: finishTex })
         );
         finishDisc.rotation.x = -Math.PI / 2;
-        finishDisc.position.set(endPt.x, 0.085, endPt.z);
+        finishDisc.position.set(endPt.x, 0.086, endPt.z);
         this.floorRouteGroups.F1.add(finishDisc);
       }
     }
 
-    // 4. Build 3D Vertical Escalator / Elevator Route Connector Tubes
+    // 4. Build 3D Vertical Escalator / Elevator Route Connector Tubes (visible only in 'BOTH' view)
     this._rebuildVerticalRouteTubes(this.currentF2Y);
+    this.verticalRouteGroup.visible = this.floorView === 'BOTH';
 
-    // If route spans both floors and user is on F1, switch automatically to Dual-Floor ('BOTH') so whole multi-floor path is visible!
-    if (routeData.requiresF2 && this.floorView === 'F1') {
-      const targetMode = routeData.spansBothFloors ? 'BOTH' : 'F2';
-      this.setFloorView(targetMode, { flyCamera: false });
-      this.onFloorChange(targetMode);
-    }
-
+    this._syncCashierHighlightVisibility();
     this._rebuildHTMLOverlays();
   }
 
@@ -1997,6 +2185,7 @@ export class StoreScene {
       const isUp = tr.direction === 'up';
       const y1 = isUp ? 0.08 : f2Y + 0.08;
       const y2 = isUp ? f2Y + 0.08 : 0.08;
+      const tubeColor = tr.isCashier ? CASHIER_ROUTE_COLOR : tr.color || '#EA580C';
 
       const pts = [
         new THREE.Vector3(tr.fromPt.x, y1, tr.fromPt.z),
@@ -2006,7 +2195,7 @@ export class StoreScene {
       ];
 
       const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.15);
-      const chevronTex = this._createAnimatedChevronTexture(!isUp);
+      const chevronTex = this._createAnimatedChevronTexture(tubeColor);
       chevronTex.repeat.set(Math.max(5, curve.getLength() * 0.9), 1);
       this.activeRouteTextures.push(chevronTex);
 
@@ -2026,26 +2215,30 @@ export class StoreScene {
     this.routeActive = false;
     this.lastRouteData = null;
     this.lastRouteStops = [];
+    this._syncCashierHighlightVisibility();
     this._rebuildHTMLOverlays();
   }
 
-  _createAnimatedChevronTexture(isAmber = false) {
+  _createAnimatedChevronTexture(baseColorHex = '#16A34A') {
     const canvas = document.createElement('canvas');
     canvas.width = 128;
     canvas.height = 64;
     const ctx = canvas.getContext('2d');
 
-    ctx.fillStyle = isAmber ? '#D97706' : '#059669';
+    const baseCol = new THREE.Color(baseColorHex);
+    const arrowCol = baseCol.clone().lerp(new THREE.Color('#FFFFFF'), 0.72);
+
+    ctx.fillStyle = `#${baseCol.getHexString()}`;
     ctx.fillRect(0, 0, 128, 64);
 
-    ctx.fillStyle = isAmber ? '#FEF3C7' : '#A7F3D0';
+    ctx.fillStyle = `#${arrowCol.getHexString()}`;
     ctx.beginPath();
-    ctx.moveTo(22, 8);
-    ctx.lineTo(58, 8);
-    ctx.lineTo(96, 32);
-    ctx.lineTo(58, 56);
-    ctx.lineTo(22, 56);
-    ctx.lineTo(58, 32);
+    ctx.moveTo(22, 9);
+    ctx.lineTo(56, 9);
+    ctx.lineTo(94, 32);
+    ctx.lineTo(56, 55);
+    ctx.lineTo(22, 55);
+    ctx.lineTo(56, 32);
     ctx.closePath();
     ctx.fill();
 
@@ -2079,16 +2272,16 @@ export class StoreScene {
     addLabel(
       'F1',
       new THREE.Vector3(11.0, 2.0, 10.2),
-      `<span class="lbl-dot dot-green"></span><span>البداية · المدخل (F1)</span>`,
+      `<span class="lbl-dot dot-green"></span><span>البداية · المدخل</span>`,
       'lbl-landmark'
     );
 
-    // 1b. Checkout Finish Landmark (only when route includes checkout in Cart Mode!)
-    if (this.routeActive && this.lastRouteData?.includeCheckout) {
+    // 1b. Cashier Finish Landmark in Reserved Blue (#2563EB) when Cashier is highlighted or included in route
+    if (this.cashierHighlighted || (this.routeActive && this.lastRouteData?.includeCheckout)) {
       addLabel(
         'F1',
-        new THREE.Vector3(-4.8, 2.3, 9.6),
-        `<span>🏁 النهاية · الكاشير (F1)</span>`,
+        new THREE.Vector3(-4.8, 2.35, 9.6),
+        `<span class="lbl-dot dot-cashier-blue"></span><span>منطقة الكاشير والمحاسبة</span>`,
         'lbl-landmark lbl-checkout-end'
       );
     }
@@ -2100,26 +2293,27 @@ export class StoreScene {
         addLabel(
           'F1',
           new THREE.Vector3(upTr.visualFromXZ.x, 2.4, upTr.visualFromXZ.z),
-          `<span>${upTr.shortAr} للدور التاني (F2)</span>`,
+          `<span>${upTr.shortAr} إلى الدور 2</span>`,
           'lbl-landmark lbl-transfer-pill'
         );
       }
     }
 
-    // 2. Focused Product Tooltip (positioned right above its exact shelf level!)
+    // 2. Focused Product Tooltip (quiet architectural tag, no emoji clutter)
     if (this.focusedProduct) {
       const fp = this.focusedProduct;
       const inCart = this.selectedCartMap.get(fp.id);
+      const accentCol = inCart?.routeColor || fp.categoryColor || '#EA580C';
       const stopTxt = inCart?.stopNumber
-        ? `المحطة رقم #${inCart.stopNumber} على مسارك`
+        ? `المحطة رقم ${inCart.stopNumber} · ${fp.categoryLabelAr || fp.category}`
         : `${fp.floorLabelAr} · ${fp.zoneAr}`;
       const lp = fp.localCoordinates || fp.coordinates;
       addLabel(
         fp.floor,
         new THREE.Vector3(lp.x, lp.y + 0.95, lp.z),
-        `<div class="lbl-focus-card">
-          <div class="lbl-focus-code">${fp.fullLocationAr}</div>
-          <div class="lbl-focus-title">${fp.icon} ${fp.nameAr}</div>
+        `<div class="lbl-focus-card" style="--focus-accent:${accentCol}">
+          <div class="lbl-focus-code"><bdi>${fp.fullLocationAr}</bdi></div>
+          <div class="lbl-focus-title">${fp.nameAr}</div>
           <div class="lbl-focus-meta">${stopTxt}</div>
         </div>`,
         'lbl-focused'
@@ -2138,7 +2332,7 @@ export class StoreScene {
           bayInfo.floor,
           new THREE.Vector3(bayInfo.x, 2.65, bayInfo.z),
           `<div class="lbl-hover-pill">
-            <strong>${bayInfo.labelAr}${shelfHint}</strong>
+            <strong><bdi>${bayInfo.labelAr}${shelfHint}</bdi></strong>
             <span>${bayInfo.zoneAr}</span>
           </div>`,
           'lbl-hover'
@@ -2146,21 +2340,20 @@ export class StoreScene {
       }
     }
 
-    // 4. Route Stop Badges OR Selected Shelf Pins
+    // 4. Route Stop Badges OR Selected Shelf Pins (colored by department non-blue color)
     if (this.routeActive && this.lastRouteStops?.length) {
       this.lastRouteStops.forEach((stop) => {
         if (this.focusedProduct && this.focusedProduct.bayCode === stop.bayCode) return;
         const firstItem = stop.items[0]?.product;
         const extraCount = stop.items.length > 1 ? ` +${stop.items.length - 1}` : '';
         const shelfTag = firstItem ? ` · رف ${firstItem.shelfLevel}` : '';
+        const stopCol = stop.routeColor || firstItem?.categoryColor || '#EA580C';
         addLabel(
           stop.floor,
           new THREE.Vector3(stop.rackPosition.x, 2.75, stop.rackPosition.z),
-          `<div class="lbl-stop-badge">
+          `<div class="lbl-stop-badge" style="--stop-color:${stopCol}">
             <span class="stop-num">${stop.stopNumber}</span>
-            <span class="stop-txt">${stop.floor}·${stop.bayCode}${shelfTag} ${
-            firstItem ? firstItem.icon : ''
-          }${extraCount}</span>
+            <span class="stop-txt"><bdi>${stop.bayCode}</bdi>${shelfTag}${extraCount}</span>
           </div>`,
           'lbl-stop'
         );
@@ -2173,13 +2366,14 @@ export class StoreScene {
         if (this.focusedProduct && this.focusedProduct.bayCode === p.bayCode) continue;
         seenBays.add(p.bayCode);
         const lp = p.localCoordinates || p.coordinates;
+        const pinCol = entry.routeColor || p.categoryColor || '#EA580C';
 
         addLabel(
           p.floor,
           new THREE.Vector3(lp.x, Math.max(2.6, lp.y + 1.05), lp.z),
-          `<div class="lbl-cart-pin" style="--pin-color:${p.categoryColor}">
-            <span>${p.icon}</span>
-            <strong>${p.floor}·${p.bayCode}·رف${p.shelfLevel}</strong>
+          `<div class="lbl-cart-pin" style="--pin-color:${pinCol}">
+            <i class="pin-swatch"></i>
+            <strong><bdi>${p.bayCode}</bdi> · رف ${p.shelfLevel}</strong>
           </div>`,
           'lbl-cart'
         );
@@ -2274,6 +2468,9 @@ export class StoreScene {
     } else if ((presetId === 'entrance' || presetId === 'checkout') && this.floorView === 'F2') {
       this.setFloorView('F1', { flyCamera: false });
       this.onFloorChange('F1');
+    } else if (presetId === 'escalator' && this.floorView !== 'BOTH') {
+      this.setFloorView('BOTH', { flyCamera: false });
+      this.onFloorChange('BOTH');
     }
 
     const preset = STORE_CONFIG.cameraPresets[resolvedId] || STORE_CONFIG.cameraPresets.reset;
@@ -2448,24 +2645,47 @@ export class StoreScene {
 
     this.controls.update();
 
-    // 3. Pulse "You Are Here" entrance beacon
+    // 3. Calm static entrance marker (no distracting constant loop per unslop motion pass)
     if (this.youAreHereRing) {
-      const s = 1 + Math.sin(elapsed * 3.0) * 0.16;
-      this.youAreHereRing.scale.set(s, s, 1);
-      this.youAreHereRing.material.opacity = 0.8 - Math.sin(elapsed * 3.0) * 0.25;
+      this.youAreHereRing.scale.set(1, 1, 1);
+      this.youAreHereRing.material.opacity = 0.72;
     }
 
-    // 4. Gentle elevator cabin animation between F1 and F2
+    // 4. Calm Elevator Schedule: stationary at floor, single smooth trip once every 180 seconds (3 minutes)
     if (this.elevatorCabinMesh) {
-      const travel = (Math.sin(elapsed * 0.65) * 0.5 + 0.5) * this.currentF2Y;
-      this.elevatorCabinMesh.position.y = 1.15 + travel;
+      let cabinFloorProgress = this.elevatorRestingFloor;
+
+      if (!this.elevatorTripState && elapsed >= this.elevatorNextTripAt) {
+        this.elevatorTripState = {
+          from: this.elevatorRestingFloor,
+          to: this.elevatorRestingFloor === 0 ? 1 : 0,
+          startTime: elapsed,
+        };
+        this.elevatorNextTripAt = elapsed + 180;
+      }
+
+      if (this.elevatorTripState) {
+        const rawT = (elapsed - this.elevatorTripState.startTime) / this.elevatorTripDuration;
+        if (rawT >= 1) {
+          this.elevatorRestingFloor = this.elevatorTripState.to;
+          cabinFloorProgress = this.elevatorRestingFloor;
+          this.elevatorTripState = null;
+        } else {
+          const ease =
+            rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+          cabinFloorProgress =
+            this.elevatorTripState.from +
+            (this.elevatorTripState.to - this.elevatorTripState.from) * ease;
+        }
+      }
+
+      this.elevatorCabinMesh.position.y = 1.15 + cabinFloorProgress * this.currentF2Y;
     }
 
-    // 5. Animate floating 3D pins above active shelf slots
+    // 5. Keep 3D shelf pins steady and calm
     if (this.animatedPins) {
       for (const p of this.animatedPins) {
-        p.mesh.position.y = p.baseY + Math.sin(elapsed * 3.4 + p.phase) * 0.09;
-        p.mesh.rotation.y = elapsed * 1.6;
+        p.mesh.position.y = p.baseY;
       }
     }
 

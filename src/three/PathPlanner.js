@@ -1,14 +1,20 @@
 /**
- * Fathalla Market 3D Wayfinding — Multi-Floor Fastest-Path Router (A* / Dijkstra + Nearest-Neighbor + 2-Opt)
+ * Fathalla Market 3D Wayfinding — Multi-Floor Department-Coded Router
  *
  * Guarantees:
- *   1. Strictly follows walkable orthogonal supermarket corridors on F1 and F2 (zero clipping through shelves/walls).
- *   2. Optimizes stop visitation order using exact walkway distance matrices + Nearest-Neighbor + 2-Opt local search.
- *   3. Multi-floor routing: Entrance (F1) -> All F1 Stops -> Nearest Vertical Connector (Escalator / Elevator)
- *      -> All F2 Stops -> (In Cart Mode: Down Connector -> Checkout on F1 | In Route-Only Mode: ends at final stop).
+ *   1. Strictly follows walkable orthogonal supermarket corridors on F1 and F2 (zero shelf clipping).
+ *   2. Preserves department/category grouping & exact item order within each department section.
+ *   3. Color-codes route segments by product department using strictly NON-BLUE contrasting colors.
+ *   4. Reserves Blue (CASHIER_ROUTE_COLOR = '#2563EB') EXCLUSIVELY for the route leg leading to الكاشير.
+ *   5. Supports standalone or appended Cashier routing in Route Mode when the top-bar "الكاشير" button is clicked.
  */
 
-import { STORE_CONFIG } from '../data/storeLayout.js';
+import {
+  STORE_CONFIG,
+  CATEGORY_MAP,
+  CASHIER_ROUTE_COLOR,
+  resolveDepartmentRouteColors,
+} from '../data/storeLayout.js';
 
 const CORRIDOR_X = [10.5, 3.5, -3.5, -10.5]; // Corridors A..D (F1) and E..H (F2)
 const CROSS_Z = [8.0, 0.0, -8.4]; // Front, Middle, Rear boulevards
@@ -52,15 +58,11 @@ export function shortestWalkwayPath(startPt, endPt) {
     if (!adj.get(k2).some((e) => e.to === k1)) adj.get(k2).push({ to: k1, weight: w });
   };
 
-  // Base navigable intersections
   const xStopsOnZ = new Map(CROSS_Z.map((z) => [z, new Set(CORRIDOR_X)]));
   const zStopsOnX = new Map(CORRIDOR_X.map((x) => [x, new Set(CROSS_Z)]));
 
-  // Rear boulevard extends from X = -14.6 to +13.5 for rear perimeter bays
   xStopsOnZ.get(-8.4).add(13.5);
   xStopsOnZ.get(-8.4).add(-14.6);
-
-  // Front boulevard extends from Elevator (-13.0) across Checkouts & Escalators to Entrance (+11.0)
   [-13.0, -4.8, 2.3, 7.0, 7.1, 11.0].forEach((x) => xStopsOnZ.get(8.0).add(x));
 
   const registerDynamicPoint = (pt) => {
@@ -80,7 +82,6 @@ export function shortestWalkwayPath(startPt, endPt) {
 
     for (const cz of CROSS_Z) {
       if (Math.abs(pz - cz) < 0.08) {
-        // Middle cross-aisle Z=0 stays within [-10.55, +10.55] so it never enters outer wall racks
         if (cz === 0.0 && (px < -10.55 || px > 10.55)) continue;
         xStopsOnZ.get(cz).add(px);
         const ck = ensureNode(px, cz);
@@ -91,7 +92,6 @@ export function shortestWalkwayPath(startPt, endPt) {
 
     if (!attached) {
       if (pz > 7.9) {
-        // Front lobby landmarks (Entrance, Checkouts, Escalator landings, Elevator)
         xStopsOnZ.get(8.0).add(px);
         const proj = ensureNode(px, 8.0);
         connect(k, proj);
@@ -121,7 +121,6 @@ export function shortestWalkwayPath(startPt, endPt) {
   const startKey = registerDynamicPoint(startPt);
   const endKey = registerDynamicPoint(endPt);
 
-  // Connect collinear North-South corridor segments
   for (const [cx, zSet] of zStopsOnX.entries()) {
     const sortedZ = Array.from(zSet).sort((a, b) => a - b);
     for (let i = 0; i < sortedZ.length - 1; i++) {
@@ -129,7 +128,6 @@ export function shortestWalkwayPath(startPt, endPt) {
     }
   }
 
-  // Connect collinear East-West cross-aisle segments
   for (const [cz, xSet] of xStopsOnZ.entries()) {
     const sortedX = Array.from(xSet).sort((a, b) => a - b);
     for (let i = 0; i < sortedX.length - 1; i++) {
@@ -137,7 +135,6 @@ export function shortestWalkwayPath(startPt, endPt) {
     }
   }
 
-  // A* Shortest Path Search (Manhattan heuristic is admissible on orthogonal grid)
   const endNode = nodes.get(endKey);
   const gScore = new Map();
   const fScore = new Map();
@@ -247,7 +244,6 @@ function smoothOrthogonalPolyline(rawPoints, cornerRadius = 0.65) {
     const dir1 = { x: (prev.x - curr.x) / d1, z: (prev.z - curr.z) / d1 };
     const dir2 = { x: (next.x - curr.x) / d2, z: (next.z - curr.z) / d2 };
 
-    // Keep crisp U-turn turnaround point at a shelf stop
     if (dir1.x * dir2.x + dir1.z * dir2.z > 0.9) {
       smoothed.push(curr);
       continue;
@@ -271,129 +267,26 @@ function smoothOrthogonalPolyline(rawPoints, cornerRadius = 0.65) {
 }
 
 /**
- * Optimizes the visitation order of stops on a single floor from fixed `startPt`
- * to optional fixed `endPt` (or open-ended when `endPt === null`) using:
- *   1. Exact pairwise walkway A* distance matrix
- *   2. Nearest-Neighbor tour initialization
- *   3. Full 2-Opt local search refinement
- *
- * @returns {{ orderedStops: Array, rawPoints: Array, smoothedPoints: Array, distance: number }}
+ * Stitches a sequence of waypoints [startPt, wp1, wp2, ...] along orthogonal walkways.
  */
-function optimizeFloorStopSequence(stopsOnFloor, startPt, endPt = null) {
-  if (!stopsOnFloor || stopsOnFloor.length === 0) {
-    if (endPt) {
-      const direct = shortestWalkwayPath(startPt, endPt);
-      return {
-        orderedStops: [],
-        rawPoints: direct.points,
-        smoothedPoints: smoothOrthogonalPolyline(direct.points, 0.65),
-        distance: direct.distance,
-      };
-    }
-    return { orderedStops: [], rawPoints: [], smoothedPoints: [], distance: 0 };
+function stitchWalkwayChain(waypoints) {
+  if (!waypoints || waypoints.length < 2) {
+    return { rawPoints: waypoints || [], smoothedPoints: waypoints || [], distance: 0 };
   }
-
-  // Index 0 = startPt, 1..K = stopsOnFloor, (K+1 = endPt if present)
-  const K = stopsOnFloor.length;
-  const hasEnd = Boolean(endPt);
-  const allPts = [startPt, ...stopsOnFloor.map((s) => s.walkPoint)];
-  if (hasEnd) allPts.push(endPt);
-  const N = allPts.length;
-  const endIdx = hasEnd ? N - 1 : -1;
-
-  // Pairwise shortest path cache
-  const distMat = Array.from({ length: N }, () => Array(N).fill(0));
-  const pathMat = Array.from({ length: N }, () => Array(N).fill(null));
-
-  for (let i = 0; i < N; i++) {
-    pathMat[i][i] = [allPts[i]];
-    for (let j = i + 1; j < N; j++) {
-      const res = shortestWalkwayPath(allPts[i], allPts[j]);
-      distMat[i][j] = res.distance;
-      distMat[j][i] = res.distance;
-      pathMat[i][j] = res.points;
-      pathMat[j][i] = [...res.points].reverse();
-    }
-  }
-
-  // 1. Nearest-Neighbor initialization over stop indices [1..K]
-  const remaining = new Set();
-  for (let i = 1; i <= K; i++) remaining.add(i);
-
-  const tour = [];
-  let curr = 0;
-  while (remaining.size > 0) {
-    let bestIdx = -1;
-    let bestCost = Infinity;
-    for (const cand of remaining) {
-      const c = distMat[curr][cand];
-      if (c < bestCost) {
-        bestCost = c;
-        bestIdx = cand;
-      }
-    }
-    tour.push(bestIdx);
-    remaining.delete(bestIdx);
-    curr = bestIdx;
-  }
-
-  const computeTourCost = (order) => {
-    let cost = 0;
-    let prev = 0;
-    for (const idx of order) {
-      cost += distMat[prev][idx];
-      prev = idx;
-    }
-    if (hasEnd) cost += distMat[prev][endIdx];
-    return cost;
-  };
-
-  // 2. 2-Opt local search refinement (guaranteed symmetric distances -> clean O(K^2) swaps)
-  if (K >= 2) {
-    let improved = true;
-    let bestCost = computeTourCost(tour);
-    while (improved) {
-      improved = false;
-      for (let i = 0; i < K - 1; i++) {
-        for (let j = i + 1; j < K; j++) {
-          const candidate = [
-            ...tour.slice(0, i),
-            ...tour.slice(i, j + 1).reverse(),
-            ...tour.slice(j + 1),
-          ];
-          const candCost = computeTourCost(candidate);
-          if (candCost + 1e-4 < bestCost) {
-            tour.splice(0, K, ...candidate);
-            bestCost = candCost;
-            improved = true;
-          }
-        }
-      }
-    }
-  }
-
-  const orderedStops = tour.map((idx) => stopsOnFloor[idx - 1]);
-
-  // Stitch exact walkway node chain
-  const chainIndices = [0, ...tour];
-  if (hasEnd) chainIndices.push(endIdx);
-
   const rawPoints = [];
   let totalDist = 0;
-  for (let s = 0; s < chainIndices.length - 1; s++) {
-    const u = chainIndices[s];
-    const v = chainIndices[s + 1];
-    const segPts = pathMat[u][v];
-    totalDist += distMat[u][v];
-    if (s === 0) {
-      rawPoints.push(...segPts);
+
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    const seg = shortestWalkwayPath(waypoints[i], waypoints[i + 1]);
+    totalDist += seg.distance;
+    if (i === 0) {
+      rawPoints.push(...seg.points);
     } else {
-      rawPoints.push(...segPts.slice(1));
+      rawPoints.push(...seg.points.slice(1));
     }
   }
 
   return {
-    orderedStops,
     rawPoints,
     smoothedPoints: smoothOrthogonalPolyline(rawPoints, 0.65),
     distance: totalDist,
@@ -401,49 +294,83 @@ function optimizeFloorStopSequence(stopsOnFloor, startPt, endPt = null) {
 }
 
 /**
- * Groups selected items into deduplicated physical bay stops per floor.
+ * Groups selected items by their department/category while strictly preserving
+ * the exact catalog order of departments and the exact order of products within each department!
  */
-function buildRawBayStops(cartEntries) {
-  const byBay = new Map();
-  for (const entry of cartEntries) {
-    const p = entry.product;
-    if (!byBay.has(p.bayCode)) {
-      byBay.set(p.bayCode, {
-        bayCode: p.bayCode,
-        floor: p.floor || 'F1',
-        corridor: p.corridor,
-        corridorSector: p.corridorSector,
-        locationLabelAr: p.locationLabelAr,
-        receiptBadgeAr: p.receiptBadgeAr,
-        walkPoint: { x: p.walkPoint.x, z: p.walkPoint.z, floor: p.floor || 'F1' },
-        rackPosition: p.localCoordinates || p.coordinates,
-        worldPosition: p.coordinates,
-        items: [entry],
+function buildOrderedDepartmentBuckets(cartEntries) {
+  // Sort a shallow copy by catalogIndex so items inside every department preserve exact catalog order
+  const sortedEntries = [...cartEntries].sort(
+    (a, b) => (a.product.catalogIndex ?? 0) - (b.product.catalogIndex ?? 0)
+  );
+
+  const bucketsByCat = new Map();
+  for (const entry of sortedEntries) {
+    const catId = entry.product.category || 'all';
+    if (!bucketsByCat.has(catId)) {
+      const catMeta = CATEGORY_MAP[catId] || { labelAr: catId, floor: entry.product.floor || 'F1' };
+      bucketsByCat.set(catId, {
+        category: catId,
+        labelAr: catMeta.labelAr || catId,
+        floor: entry.product.floor || 'F1',
+        entries: [],
       });
-    } else {
-      byBay.get(p.bayCode).items.push(entry);
     }
+    bucketsByCat.get(catId).entries.push(entry);
   }
 
-  // Sort items within the same bay from lower shelf level to higher shelf level
-  for (const stop of byBay.values()) {
-    stop.items.sort((a, b) => a.product.shelfLevel - b.product.shelfLevel);
+  // Assign distinct non-blue route colors to all active departments
+  const activeCatIds = Array.from(bucketsByCat.keys());
+  const colorMap = resolveDepartmentRouteColors(activeCatIds);
+
+  for (const [catId, bucket] of bucketsByCat.entries()) {
+    bucket.color = colorMap.get(catId);
+    // Build deduplicated bay stops in exact item appearance order within this department
+    const stops = [];
+    const seenBay = new Map();
+    for (const entry of bucket.entries) {
+      const p = entry.product;
+      if (!seenBay.has(p.bayCode)) {
+        const stopObj = {
+          bayCode: p.bayCode,
+          floor: p.floor || 'F1',
+          category: catId,
+          categoryLabelAr: bucket.labelAr,
+          routeColor: bucket.color,
+          corridor: p.corridor,
+          corridorSector: p.corridorSector,
+          locationLabelAr: p.locationLabelAr,
+          receiptBadgeAr: p.receiptBadgeAr,
+          walkPoint: { x: p.walkPoint.x, z: p.walkPoint.z, floor: p.floor || 'F1' },
+          rackPosition: p.localCoordinates || p.coordinates,
+          worldPosition: p.coordinates,
+          items: [entry],
+        };
+        seenBay.set(p.bayCode, stopObj);
+        stops.push(stopObj);
+      } else {
+        seenBay.get(p.bayCode).items.push(entry);
+      }
+    }
+    bucket.stops = stops;
   }
 
-  return Array.from(byBay.values());
+  return Array.from(bucketsByCat.values());
 }
 
 /**
- * Builds the complete multi-floor fastest shopping route:
- *   - Supports both `appMode: 'cart'` (ends at F1 Checkout, includes totals/quantities)
- *     and `appMode: 'route'` (pure wayfinding, ends at final target stop without checkout wording).
+ * Builds the complete multi-floor department-colored shopping route:
+ *   - Groups items by department (preserving exact category grouping and item order).
+ *   - Assigns each department a distinct NON-BLUE color.
+ *   - Reserves CASHIER_ROUTE_COLOR ('#2563EB' Blue) EXCLUSIVELY for the Cashier route leg.
+ *   - Supports `forceIncludeCheckout: true` in Route Mode when the user clicks "الكاشير" in the top bar
+ *     (even if `cartEntries` is empty, drawing a direct Blue route from Entrance to Cashier!).
  *
  * @param {Array<{ product: Object, quantity?: number }>} cartEntries
- * @param {{ appMode?: 'cart' | 'route' }} [options]
+ * @param {{ appMode?: 'cart' | 'route', forceIncludeCheckout?: boolean }} [options]
  */
 export function buildOptimalShoppingRoute(cartEntries, options = {}) {
   const appMode = options.appMode === 'route' ? 'route' : 'cart';
-  const includeCheckout = appMode === 'cart';
+  const includeCheckout = appMode === 'cart' || Boolean(options.forceIncludeCheckout);
 
   const entrancePt = {
     x: STORE_CONFIG.landmarks.entrance.walkPoint.x,
@@ -454,11 +381,74 @@ export function buildOptimalShoppingRoute(cartEntries, options = {}) {
     z: 9.15,
   };
 
+  // Special case: 0 items selected, but user explicitly clicked "الكاشير" in Route Mode!
+  if ((!cartEntries || cartEntries.length === 0) && options.forceIncludeCheckout) {
+    const directCashier = stitchWalkwayChain([entrancePt, checkoutPt]);
+    const cashierSeg = {
+      phase: 'f1-checkout',
+      category: 'cashier',
+      labelAr: 'مسار الكاشير',
+      color: CASHIER_ROUTE_COLOR,
+      isCashier: true,
+      points: directCashier.smoothedPoints,
+    };
+    const rawCashierSeg = {
+      ...cashierSeg,
+      points: directCashier.rawPoints,
+    };
+    const realMeters = Math.max(12, Math.round(directCashier.distance * 2.2));
+
+    return {
+      appMode,
+      includeCheckout: true,
+      cashierOnly: true,
+      orderedItems: [],
+      departmentGroups: [],
+      corridorGroups: [],
+      stops: [],
+      polyline: directCashier.smoothedPoints,
+      rawPolyline: directCashier.rawPoints,
+      floorSegments: { F1: [cashierSeg], F2: [] },
+      rawFloorSegments: { F1: [rawCashierSeg], F2: [] },
+      verticalTransfers: [],
+      timelineEvents: [
+        {
+          type: 'start',
+          floor: 'F1',
+          labelAr: 'البداية: المدخل الرئيسي (F1)',
+          sublabelAr: 'المسار المباشر إلى منطقة الكاشير',
+          point: entrancePt,
+        },
+        {
+          type: 'finish',
+          isCheckout: true,
+          floor: 'F1',
+          labelAr: 'منطقة الكاشير والمحاسبة (F1)',
+          sublabelAr: 'المسار الأزرق المخصص للكاشير',
+          point: checkoutPt,
+        },
+      ],
+      activeColorLegend: [
+        { id: 'cashier', labelAr: 'الكاشير', color: CASHIER_ROUTE_COLOR, isCashier: true },
+      ],
+      hasF1Stops: false,
+      hasF2Stops: false,
+      requiresF2: false,
+      spansBothFloors: false,
+      totalDistanceMeters: realMeters,
+      estimatedMinutes: 1,
+      totalItemsCount: 0,
+      estimatedTotalEGP: 0,
+    };
+  }
+
   if (!cartEntries || cartEntries.length === 0) {
     return {
       appMode,
       includeCheckout,
+      cashierOnly: false,
       orderedItems: [],
+      departmentGroups: [],
       corridorGroups: [],
       stops: [],
       polyline: [],
@@ -467,6 +457,7 @@ export function buildOptimalShoppingRoute(cartEntries, options = {}) {
       rawFloorSegments: { F1: [], F2: [] },
       verticalTransfers: [],
       timelineEvents: [],
+      activeColorLegend: [],
       hasF1Stops: false,
       hasF2Stops: false,
       requiresF2: false,
@@ -478,14 +469,46 @@ export function buildOptimalShoppingRoute(cartEntries, options = {}) {
     };
   }
 
-  const allStops = buildRawBayStops(cartEntries);
-  const f1RawStops = allStops.filter((s) => s.floor === 'F1');
-  const f2RawStops = allStops.filter((s) => s.floor === 'F2');
+  const allBuckets = buildOrderedDepartmentBuckets(cartEntries);
+  const f1Buckets = allBuckets.filter((b) => b.floor === 'F1');
+  const f2Buckets = allBuckets.filter((b) => b.floor === 'F2');
 
-  const hasF1Stops = f1RawStops.length > 0;
-  const hasF2Stops = f2RawStops.length > 0;
+  const hasF1Stops = f1Buckets.length > 0;
+  const hasF2Stops = f2Buckets.length > 0;
   const requiresF2 = hasF2Stops;
   const spansBothFloors = hasF1Stops && hasF2Stops;
+
+  const floorSegments = { F1: [], F2: [] };
+  const rawFloorSegments = { F1: [], F2: [] };
+  const verticalTransfers = [];
+  let totalVirtualMeters = 0;
+
+  // 1. Stitch Floor 1 Department Route Segments (each department gets its own non-blue color!)
+  let f1Cursor = entrancePt;
+  for (const bucket of f1Buckets) {
+    const waypoints = [f1Cursor, ...bucket.stops.map((s) => s.walkPoint)];
+    const chain = stitchWalkwayChain(waypoints);
+    totalVirtualMeters += chain.distance;
+    if (chain.smoothedPoints.length >= 2) {
+      floorSegments.F1.push({
+        phase: 'dept',
+        category: bucket.category,
+        labelAr: bucket.labelAr,
+        color: bucket.color,
+        isCashier: false,
+        points: chain.smoothedPoints,
+      });
+      rawFloorSegments.F1.push({
+        phase: 'dept',
+        category: bucket.category,
+        labelAr: bucket.labelAr,
+        color: bucket.color,
+        isCashier: false,
+        points: chain.rawPoints,
+      });
+    }
+    f1Cursor = bucket.stops[bucket.stops.length - 1].walkPoint;
+  }
 
   const vc = STORE_CONFIG.verticalConnectors;
   const upCandidates = [
@@ -496,9 +519,9 @@ export function buildOptimalShoppingRoute(cartEntries, options = {}) {
       f2Pt: vc.escalatorUp.f2Point,
       f1Visual: vc.escalatorUp.f1Visual,
       f2Visual: vc.escalatorUp.f2Visual,
-      labelAr: '⬆ اصعد للدور التاني عبر السلم الكهربائي',
-      bannerAr: '⬆ اصعد للدور التاني من السلم الكهربائي',
-      shortAr: vc.escalatorUp.shortAr,
+      labelAr: 'الصعود للدور التاني عبر السلم الكهربائي',
+      bannerAr: 'اصعد للدور التاني من السلم الكهربائي',
+      shortAr: 'سلم صعود',
       costMeters: vc.escalatorUp.equivalentWalkMeters,
     },
     {
@@ -508,10 +531,9 @@ export function buildOptimalShoppingRoute(cartEntries, options = {}) {
       f2Pt: vc.elevator.f2Point,
       f1Visual: vc.elevator.shaftXZ,
       f2Visual: vc.elevator.shaftXZ,
-      labelAr: '🛗 اصعد للدور التاني عبر المصعد الكهربائي',
-      bannerAr: '🛗 اصعد للدور التاني من المصعد الكهربائي',
-      shortAr: vc.elevator.shortAr,
-      // Slight preference for main escalator unless elevator saves >5m of walking
+      labelAr: 'الصعود للدور التاني عبر المصعد الكهربائي',
+      bannerAr: 'اصعد للدور التاني من المصعد الكهربائي',
+      shortAr: 'المصعد',
       costMeters: vc.elevator.equivalentWalkMeters + 4,
     },
   ];
@@ -524,9 +546,9 @@ export function buildOptimalShoppingRoute(cartEntries, options = {}) {
       f1Pt: vc.escalatorDown.f1Point,
       f2Visual: vc.escalatorDown.f2Visual,
       f1Visual: vc.escalatorDown.f1Visual,
-      labelAr: '⬇ انزل للدور الأرضي عبر السلم الكهربائي نحو الكاشير',
-      bannerAr: '⬇ النزول للدور الأرضي عبر السلم الكهربائي إلى الكاشير',
-      shortAr: vc.escalatorDown.shortAr,
+      labelAr: 'النزول للدور الأرضي عبر السلم الكهربائي إلى الكاشير',
+      bannerAr: 'النزول للدور الأرضي عبر السلم الكهربائي إلى الكاشير',
+      shortAr: 'سلم نزول',
       costMeters: vc.escalatorDown.equivalentWalkMeters,
     },
     {
@@ -536,127 +558,246 @@ export function buildOptimalShoppingRoute(cartEntries, options = {}) {
       f1Pt: vc.elevator.f1Point,
       f2Visual: vc.elevator.shaftXZ,
       f1Visual: vc.elevator.shaftXZ,
-      labelAr: '🛗 انزل للدور الأرضي عبر المصعد نحو الكاشير',
-      bannerAr: '🛗 النزول للدور الأرضي عبر المصعد إلى الكاشير',
-      shortAr: vc.elevator.shortAr,
+      labelAr: 'النزول للدور الأرضي عبر المصعد إلى الكاشير',
+      bannerAr: 'النزول للدور الأرضي عبر المصعد إلى الكاشير',
+      shortAr: 'المصعد',
       costMeters: vc.elevator.equivalentWalkMeters + 4,
     },
   ];
 
-  let finalOrderedStops = [];
-  const floorSegments = { F1: [], F2: [] };
-  const rawFloorSegments = { F1: [], F2: [] };
-  const verticalTransfers = [];
-  let totalVirtualMeters = 0;
-
   if (!requiresF2) {
-    // -------- SINGLE-FLOOR (F1 ONLY) --------
-    const f1Plan = optimizeFloorStopSequence(
-      f1RawStops,
-      entrancePt,
-      includeCheckout ? checkoutPt : null
-    );
-    finalOrderedStops = f1Plan.orderedStops;
-    totalVirtualMeters = f1Plan.distance;
-
-    if (f1Plan.smoothedPoints.length >= 2) {
-      floorSegments.F1.push({ phase: 'f1-main', points: f1Plan.smoothedPoints });
-      rawFloorSegments.F1.push({ phase: 'f1-main', points: f1Plan.rawPoints });
+    // Single-floor F1: optional Reserved Blue leg to Cashier!
+    if (includeCheckout) {
+      const toCashier = stitchWalkwayChain([f1Cursor, checkoutPt]);
+      totalVirtualMeters += toCashier.distance;
+      if (toCashier.smoothedPoints.length >= 2) {
+        floorSegments.F1.push({
+          phase: 'f1-checkout',
+          category: 'cashier',
+          labelAr: 'الكاشير',
+          color: CASHIER_ROUTE_COLOR,
+          isCashier: true,
+          points: toCashier.smoothedPoints,
+        });
+        rawFloorSegments.F1.push({
+          phase: 'f1-checkout',
+          category: 'cashier',
+          labelAr: 'الكاشير',
+          color: CASHIER_ROUTE_COLOR,
+          isCashier: true,
+          points: toCashier.rawPoints,
+        });
+      }
     }
   } else {
-    // -------- MULTI-FLOOR (F1 -> Vertical Up -> F2 [-> Vertical Down -> F1 Checkout]) --------
-    let bestPlan = null;
+    // Choose optimal Up Connector from f1Cursor to first F2 stop
+    const firstF2Bucket = f2Buckets[0];
+    const firstF2StopPt = firstF2Bucket.stops[0].walkPoint;
+    let bestUp = upCandidates[0];
+    let bestUpCost = Infinity;
 
-    for (const upConn of upCandidates) {
-      const f1Leg = optimizeFloorStopSequence(f1RawStops, entrancePt, upConn.f1Pt);
-
-      if (includeCheckout) {
-        for (const downConn of downCandidates) {
-          const f2Leg = optimizeFloorStopSequence(f2RawStops, upConn.f2Pt, downConn.f2Pt);
-          const f1ReturnLeg = optimizeFloorStopSequence([], downConn.f1Pt, checkoutPt);
-          const totalCost =
-            f1Leg.distance +
-            upConn.costMeters +
-            f2Leg.distance +
-            downConn.costMeters +
-            f1ReturnLeg.distance;
-
-          if (!bestPlan || totalCost < bestPlan.totalCost) {
-            bestPlan = { upConn, downConn, f1Leg, f2Leg, f1ReturnLeg, totalCost };
-          }
-        }
-      } else {
-        const f2Leg = optimizeFloorStopSequence(f2RawStops, upConn.f2Pt, null);
-        const totalCost = f1Leg.distance + upConn.costMeters + f2Leg.distance;
-        if (!bestPlan || totalCost < bestPlan.totalCost) {
-          bestPlan = { upConn, downConn: null, f1Leg, f2Leg, f1ReturnLeg: null, totalCost };
-        }
+    for (const cand of upCandidates) {
+      const d1 = shortestWalkwayPath(f1Cursor, cand.f1Pt).distance;
+      const d2 = shortestWalkwayPath(cand.f2Pt, firstF2StopPt).distance;
+      const total = d1 + cand.costMeters + d2;
+      if (total < bestUpCost) {
+        bestUpCost = total;
+        bestUp = cand;
       }
     }
 
-    finalOrderedStops = [...bestPlan.f1Leg.orderedStops, ...bestPlan.f2Leg.orderedStops];
-    totalVirtualMeters =
-      bestPlan.f1Leg.distance +
-      bestPlan.f2Leg.distance +
-      (bestPlan.f1ReturnLeg ? bestPlan.f1ReturnLeg.distance : 0) +
-      8; // physical escalator incline meters
+    // Approach leg on F1 to Up Connector (colored in first F2 department's non-blue color)
+    const f1ToUp = stitchWalkwayChain([f1Cursor, bestUp.f1Pt]);
+    totalVirtualMeters += f1ToUp.distance + 4;
+    if (f1ToUp.smoothedPoints.length >= 2) {
+      floorSegments.F1.push({
+        phase: 'f1-outbound',
+        category: firstF2Bucket.category,
+        labelAr: firstF2Bucket.labelAr,
+        color: firstF2Bucket.color,
+        isCashier: false,
+        points: f1ToUp.smoothedPoints,
+      });
+      rawFloorSegments.F1.push({
+        phase: 'f1-outbound',
+        category: firstF2Bucket.category,
+        labelAr: firstF2Bucket.labelAr,
+        color: firstF2Bucket.color,
+        isCashier: false,
+        points: f1ToUp.rawPoints,
+      });
+    }
 
-    if (bestPlan.f1Leg.smoothedPoints.length >= 2) {
-      floorSegments.F1.push({ phase: 'f1-outbound', points: bestPlan.f1Leg.smoothedPoints });
-      rawFloorSegments.F1.push({ phase: 'f1-outbound', points: bestPlan.f1Leg.rawPoints });
-    }
-    if (bestPlan.f2Leg.smoothedPoints.length >= 2) {
-      floorSegments.F2.push({ phase: 'f2-main', points: bestPlan.f2Leg.smoothedPoints });
-      rawFloorSegments.F2.push({ phase: 'f2-main', points: bestPlan.f2Leg.rawPoints });
-    }
-    if (bestPlan.f1ReturnLeg && bestPlan.f1ReturnLeg.smoothedPoints.length >= 2) {
-      floorSegments.F1.push({ phase: 'f1-checkout', points: bestPlan.f1ReturnLeg.smoothedPoints });
-      rawFloorSegments.F1.push({ phase: 'f1-checkout', points: bestPlan.f1ReturnLeg.rawPoints });
-    }
-
+    const f1StopCount = f1Buckets.reduce((s, b) => s + b.stops.length, 0);
     verticalTransfers.push({
-      id: bestPlan.upConn.id,
+      id: bestUp.id,
       direction: 'up',
-      connectorType: bestPlan.upConn.type,
+      connectorType: bestUp.type,
       fromFloor: 'F1',
       toFloor: 'F2',
-      fromPt: bestPlan.upConn.f1Pt,
-      toPt: bestPlan.upConn.f2Pt,
-      visualFromXZ: bestPlan.upConn.f1Visual,
-      visualToXZ: bestPlan.upConn.f2Visual,
-      afterStopNumber: bestPlan.f1Leg.orderedStops.length, // 0 if going straight up from Entrance
-      labelAr: bestPlan.upConn.labelAr,
-      bannerAr: bestPlan.upConn.bannerAr,
-      shortAr: bestPlan.upConn.shortAr,
+      fromPt: bestUp.f1Pt,
+      toPt: bestUp.f2Pt,
+      visualFromXZ: bestUp.f1Visual,
+      visualToXZ: bestUp.f2Visual,
+      afterStopNumber: f1StopCount,
+      color: firstF2Bucket.color,
+      isCashier: false,
+      labelAr: bestUp.labelAr,
+      bannerAr: bestUp.bannerAr,
+      shortAr: bestUp.shortAr,
     });
 
-    if (bestPlan.downConn) {
+    // Stitch Floor 2 Department Route Segments
+    let f2Cursor = bestUp.f2Pt;
+    for (const bucket of f2Buckets) {
+      const waypoints = [f2Cursor, ...bucket.stops.map((s) => s.walkPoint)];
+      const chain = stitchWalkwayChain(waypoints);
+      totalVirtualMeters += chain.distance;
+      if (chain.smoothedPoints.length >= 2) {
+        floorSegments.F2.push({
+          phase: 'dept',
+          category: bucket.category,
+          labelAr: bucket.labelAr,
+          color: bucket.color,
+          isCashier: false,
+          points: chain.smoothedPoints,
+        });
+        rawFloorSegments.F2.push({
+          phase: 'dept',
+          category: bucket.category,
+          labelAr: bucket.labelAr,
+          color: bucket.color,
+          isCashier: false,
+          points: chain.rawPoints,
+        });
+      }
+      f2Cursor = bucket.stops[bucket.stops.length - 1].walkPoint;
+    }
+
+    // Optional Return from F2 -> F1 Cashier (STRICTLY RESERVED BLUE #2563EB!)
+    if (includeCheckout) {
+      let bestDown = downCandidates[0];
+      let bestDownCost = Infinity;
+      for (const cand of downCandidates) {
+        const d1 = shortestWalkwayPath(f2Cursor, cand.f2Pt).distance;
+        const d2 = shortestWalkwayPath(cand.f1Pt, checkoutPt).distance;
+        const total = d1 + cand.costMeters + d2;
+        if (total < bestDownCost) {
+          bestDownCost = total;
+          bestDown = cand;
+        }
+      }
+
+      const f2ToDown = stitchWalkwayChain([f2Cursor, bestDown.f2Pt]);
+      const downToCashier = stitchWalkwayChain([bestDown.f1Pt, checkoutPt]);
+      totalVirtualMeters += f2ToDown.distance + downToCashier.distance + 4;
+
+      if (f2ToDown.smoothedPoints.length >= 2) {
+        floorSegments.F2.push({
+          phase: 'f2-checkout-approach',
+          category: 'cashier',
+          labelAr: 'الكاشير',
+          color: CASHIER_ROUTE_COLOR,
+          isCashier: true,
+          points: f2ToDown.smoothedPoints,
+        });
+        rawFloorSegments.F2.push({
+          phase: 'f2-checkout-approach',
+          category: 'cashier',
+          labelAr: 'الكاشير',
+          color: CASHIER_ROUTE_COLOR,
+          isCashier: true,
+          points: f2ToDown.rawPoints,
+        });
+      }
+
+      if (downToCashier.smoothedPoints.length >= 2) {
+        floorSegments.F1.push({
+          phase: 'f1-checkout',
+          category: 'cashier',
+          labelAr: 'الكاشير',
+          color: CASHIER_ROUTE_COLOR,
+          isCashier: true,
+          points: downToCashier.smoothedPoints,
+        });
+        rawFloorSegments.F1.push({
+          phase: 'f1-checkout',
+          category: 'cashier',
+          labelAr: 'الكاشير',
+          color: CASHIER_ROUTE_COLOR,
+          isCashier: true,
+          points: downToCashier.rawPoints,
+        });
+      }
+
+      const totalStopsCount =
+        f1StopCount + f2Buckets.reduce((s, b) => s + b.stops.length, 0);
+
       verticalTransfers.push({
-        id: bestPlan.downConn.id,
+        id: bestDown.id,
         direction: 'down',
-        connectorType: bestPlan.downConn.type,
+        connectorType: bestDown.type,
         fromFloor: 'F2',
         toFloor: 'F1',
-        fromPt: bestPlan.downConn.f2Pt,
-        toPt: bestPlan.downConn.f1Pt,
-        visualFromXZ: bestPlan.downConn.f2Visual,
-        visualToXZ: bestPlan.downConn.f1Visual,
-        afterStopNumber: finalOrderedStops.length,
-        labelAr: bestPlan.downConn.labelAr,
-        bannerAr: bestPlan.downConn.bannerAr,
-        shortAr: bestPlan.downConn.shortAr,
+        fromPt: bestDown.f2Pt,
+        toPt: bestDown.f1Pt,
+        visualFromXZ: bestDown.f2Visual,
+        visualToXZ: bestDown.f1Visual,
+        afterStopNumber: totalStopsCount,
+        color: CASHIER_ROUTE_COLOR,
+        isCashier: true,
+        labelAr: bestDown.labelAr,
+        bannerAr: bestDown.bannerAr,
+        shortAr: bestDown.shortAr,
       });
     }
   }
 
-  // Assign sequential stop numbers 1..K and build orderedItems + timelineEvents
+  // Number stops sequentially 1..K while keeping exact department grouping & product order!
+  const orderedBuckets = [...f1Buckets, ...f2Buckets];
+  const finalOrderedStops = [];
   const orderedItems = [];
+  const departmentGroups = [];
+
+  let stopCounter = 0;
+  for (const bucket of orderedBuckets) {
+    const groupEntries = [];
+    for (const stop of bucket.stops) {
+      stopCounter += 1;
+      stop.stopNumber = stopCounter;
+      finalOrderedStops.push(stop);
+
+      for (const entry of stop.items) {
+        const qty = Math.max(1, Number(entry.quantity) || 1);
+        const enriched = {
+          ...entry,
+          quantity: qty,
+          stopNumber: stopCounter,
+          routeColor: bucket.color,
+          departmentLabelAr: bucket.labelAr,
+          lineTotalEGP: qty * (entry.product.priceEGP || 0),
+        };
+        orderedItems.push(enriched);
+        groupEntries.push(enriched);
+      }
+    }
+
+    departmentGroups.push({
+      category: bucket.category,
+      labelAr: bucket.labelAr,
+      floor: bucket.floor,
+      color: bucket.color,
+      entries: groupEntries,
+    });
+  }
+
+  // Build structured timelineEvents (preserving department blocks + vertical transfers + start/finish)
   const timelineEvents = [
     {
       type: 'start',
       floor: 'F1',
-      labelAr: 'البداية: المدخل الرئيسي (الدور الأرضي F1)',
-      sublabelAr: 'اتبع المسار المضيء بالترتيب',
+      labelAr: 'نقطة البداية · المدخل الرئيسي (F1)',
+      sublabelAr: 'اتبع ألوان الأقسام الموضحة على المسار',
       point: entrancePt,
     },
   ];
@@ -668,32 +809,21 @@ export function buildOptimalShoppingRoute(cartEntries, options = {}) {
     timelineEvents.push({ type: 'transfer', transfer: upTransfer });
   }
 
-  finalOrderedStops.forEach((stop, idx) => {
-    const stopNumber = idx + 1;
-    stop.stopNumber = stopNumber;
-
-    stop.items.forEach((entry) => {
-      const qty = Math.max(1, Number(entry.quantity) || 1);
-      const enriched = {
-        ...entry,
-        quantity: qty,
-        stopNumber,
-        lineTotalEGP: qty * (entry.product.priceEGP || 0),
-      };
-      orderedItems.push(enriched);
-      timelineEvents.push({
-        type: 'item',
-        stopNumber,
-        floor: stop.floor,
-        entry: enriched,
-        product: enriched.product,
-      });
+  for (const deptGroup of departmentGroups) {
+    timelineEvents.push({
+      type: 'department',
+      department: deptGroup,
     });
-
-    if (upTransfer && upTransfer.afterStopNumber === stopNumber) {
+    const lastEntryInDept = deptGroup.entries[deptGroup.entries.length - 1];
+    if (
+      upTransfer &&
+      deptGroup.floor === 'F1' &&
+      lastEntryInDept &&
+      lastEntryInDept.stopNumber === upTransfer.afterStopNumber
+    ) {
       timelineEvents.push({ type: 'transfer', transfer: upTransfer });
     }
-  });
+  }
 
   if (downTransfer) {
     timelineEvents.push({ type: 'transfer', transfer: downTransfer });
@@ -704,8 +834,9 @@ export function buildOptimalShoppingRoute(cartEntries, options = {}) {
       type: 'finish',
       isCheckout: true,
       floor: 'F1',
-      labelAr: 'النهاية: منطقة الكاشير والمحاسبة (الدور الأرضي F1)',
-      sublabelAr: 'المسار ينتهي مباشرة عند الكاشير',
+      color: CASHIER_ROUTE_COLOR,
+      labelAr: 'الكاشير والمحاسبة (الدور الأرضي F1)',
+      sublabelAr: 'المسار الأزرق يقودك مباشرة إلى الكاشير',
       point: checkoutPt,
     });
   } else if (finalOrderedStops.length > 0) {
@@ -714,16 +845,29 @@ export function buildOptimalShoppingRoute(cartEntries, options = {}) {
       type: 'finish',
       isCheckout: false,
       floor: lastStop.floor,
-      labelAr: `اكتمال المسار عند المحطة رقم ${lastStop.stopNumber} (${lastStop.floor})`,
-      sublabelAr:
-        lastStop.floor === 'F2'
-          ? 'يمكنك النزول للدور الأرضي عبر السلم الكهربائي أو المصعد وقتما تشاء'
-          : 'وصلت لآخر نقطة محددة في مسارك بأقصر طريق',
+      labelAr: `نهاية مسار الأقسام عند المحطة ${lastStop.stopNumber} (${lastStop.floor})`,
+      sublabelAr: 'اضغط زر الكاشير بالأعلى لرسم المسار الأزرق إلى المحاسبة',
       point: lastStop.walkPoint,
     });
   }
 
-  // Group visited corridors in actual walking appearance order
+  // Build active color legend: all active departments (strictly non-blue) + Blue = الكاشير
+  const activeColorLegend = departmentGroups.map((dg) => ({
+    id: dg.category,
+    labelAr: dg.labelAr,
+    floor: dg.floor,
+    color: dg.color,
+    isCashier: false,
+  }));
+  activeColorLegend.push({
+    id: 'cashier',
+    labelAr: 'الكاشير',
+    floor: 'F1',
+    color: CASHIER_ROUTE_COLOR,
+    isCashier: true,
+  });
+
+  // Backward-compatible corridorGroups
   const seenCorridors = [];
   for (const entry of orderedItems) {
     if (!seenCorridors.includes(entry.product.corridor)) {
@@ -746,22 +890,23 @@ export function buildOptimalShoppingRoute(cartEntries, options = {}) {
   const totalItemsCount = orderedItems.reduce((sum, e) => sum + e.quantity, 0);
   const estimatedTotalEGP = orderedItems.reduce((sum, e) => sum + e.lineTotalEGP, 0);
 
-  // Scale virtual 36m×28m model distance to real hypermarket meters (~2.2x)
   const realWalkMeters = Math.max(12, Math.round(totalVirtualMeters * 2.2));
   const estimatedMinutes = Math.max(
     1,
     Math.ceil(realWalkMeters / 48 + finalOrderedStops.length * 0.4 + (requiresF2 ? 0.6 : 0))
   );
 
-  // Primary F1 polyline kept for backward compatibility
   const primaryPolyline = floorSegments.F1[0]?.points || floorSegments.F2[0]?.points || [];
   const primaryRawPolyline = rawFloorSegments.F1[0]?.points || rawFloorSegments.F2[0]?.points || [];
 
   return {
     appMode,
     includeCheckout,
+    cashierOnly: false,
     orderedItems,
+    departmentGroups,
     corridorGroups,
+    activeColorLegend,
     stops: finalOrderedStops,
     polyline: primaryPolyline,
     rawPolyline: primaryRawPolyline,

@@ -956,7 +956,10 @@ const RAW_ITEMS = [
   },
 ];
 
-export const PRODUCT_CATALOG = RAW_ITEMS.map((item) => {
+const toWesternDigits = (str) =>
+  String(str || '').replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+
+export const PRODUCT_CATALOG = RAW_ITEMS.map((item, catalogIndex) => {
   const loc = computeShelfSlotCoordinates({
     floor: item.floor,
     aisle: item.aisle,
@@ -969,6 +972,10 @@ export const PRODUCT_CATALOG = RAW_ITEMS.map((item) => {
 
   return {
     ...item,
+    catalogIndex,
+    nameAr: toWesternDigits(item.nameAr),
+    unitAr: toWesternDigits(item.unitAr),
+    categoryLabelAr: catMeta.labelAr,
     categoryColor: catMeta.color,
     categoryBg: catMeta.bgLight,
     floor: loc.floor,

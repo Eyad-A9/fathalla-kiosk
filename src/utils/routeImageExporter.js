@@ -14,7 +14,7 @@
  *   6. Offline plain-text QR code + footer note: "صوّر هذه الشاشة للاحتفاظ بالمسار بدون إنترنت".
  */
 
-import { STORE_CONFIG, BAY_REGISTRY } from '../data/storeLayout.js';
+import { STORE_CONFIG, BAY_REGISTRY, CASHIER_ROUTE_COLOR } from '../data/storeLayout.js';
 import { renderQRToCanvas } from './qrGenerator.js';
 
 /**
@@ -379,13 +379,13 @@ export async function generateRouteBlueprintImage(routeData, opts = {}) {
     const circleX = W - PAD - 36;
     const circleY = rowY + rowH / 2;
 
-    ctx.fillStyle = '#EA580C';
+    ctx.fillStyle = entry.routeColor || '#EA580C';
     ctx.beginPath();
     ctx.arc(circleX, circleY, circleR, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 20px "Cairo", sans-serif';
+    ctx.font = '600 20px "IBM Plex Sans Arabic", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(String(entry.stopNumber), circleX, circleY + 1);
@@ -395,11 +395,11 @@ export async function generateRouteBlueprintImage(routeData, opts = {}) {
     ctx.direction = 'rtl';
     ctx.textAlign = 'right';
     ctx.fillStyle = palette.textPrimary;
-    ctx.font = '700 22px "Tajawal", "Cairo", sans-serif';
+    ctx.font = '600 21px "IBM Plex Sans Arabic", sans-serif';
     const maxNameChars = isCartMode ? 36 : 44;
     const cleanName =
       p.nameAr.length > maxNameChars ? `${p.nameAr.slice(0, maxNameChars - 1)}…` : p.nameAr;
-    ctx.fillText(`${p.icon} ${cleanName}`, circleX - 30, circleY);
+    ctx.fillText(cleanName, circleX - 30, circleY);
 
     // Left Side: Exact Shelf Location Pill (+ Qty & EGP ONLY in Cart Mode)
     const locText = p.fullLocationAr; // e.g. "F1 · ممر C3 · صف C05 · رف 3"
@@ -492,9 +492,9 @@ export async function generateRouteBlueprintImage(routeData, opts = {}) {
   const footerTextRightX = W - PAD - 28;
   const footerMidY = cursorY + actualFooterH / 2;
 
-  ctx.fillStyle = '#059669';
-  ctx.font = '800 28px "Cairo", "Tajawal", sans-serif';
-  ctx.fillText('📸 صوّر هذه الشاشة للاحتفاظ بالمسار بدون إنترنت', footerTextRightX, footerMidY - 34);
+  ctx.fillStyle = '#15803D';
+  ctx.font = '600 26px "IBM Plex Sans Arabic", sans-serif';
+  ctx.fillText('صوّر هذه الشاشة للاحتفاظ بالمسار بدون إنترنت', footerTextRightX, footerMidY - 34);
 
   ctx.fillStyle = palette.textSecondary;
   ctx.font = '600 21px "Tajawal", "Cairo", sans-serif';
@@ -536,9 +536,9 @@ function drawFloorBlueprintPanel(
   ctx.fill();
   ctx.stroke();
 
-  // Top Title Strip inside Floor Map
+  // Top Title Strip inside Floor Map (Neutral architectural graphite — never blue)
   const topBarH = 48;
-  ctx.fillStyle = floorId === 'F1' ? '#065F46' : '#1E3A8A';
+  ctx.fillStyle = floorId === 'F1' ? '#18181B' : '#27272A';
   roundRect(ctx, x, y, w, topBarH, [20, 20, 0, 0]);
   ctx.fill();
 
@@ -666,13 +666,13 @@ function drawFloorBlueprintPanel(
   // Draw Landmarks: Escalators & Elevator (both floors), plus Entrance & Checkouts (F1)
   const vc = STORE_CONFIG.verticalConnectors;
 
-  // Escalator Zone Box (X: 2.3..7.1, Z: 9.6..11.7)
+  // Escalator Zone Box (Neutral Graphite)
   const escX = toPxX(2.3);
   const escY = toPxY(9.55);
   const escW = toPxX(7.1) - escX;
   const escH = Math.max(30, toPxY(11.8) - escY);
-  ctx.fillStyle = '#1E3A8A';
-  ctx.strokeStyle = '#60A5FA';
+  ctx.fillStyle = '#27272A';
+  ctx.strokeStyle = '#71717A';
   ctx.lineWidth = 2;
   roundRect(ctx, escX, escY, escW, escH, 8);
   ctx.fill();
@@ -681,36 +681,36 @@ function drawFloorBlueprintPanel(
   ctx.save();
   ctx.direction = 'rtl';
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 15px "Cairo", sans-serif';
+  ctx.font = '600 15px "IBM Plex Sans Arabic", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('⬆⬇ السلم الكهربائي', escX + escW / 2, escY + escH / 2 + 1);
+  ctx.fillText('السلم الكهربائي', escX + escW / 2, escY + escH / 2 + 1);
 
-  // Elevator Box (X: -13.0, Z: 10.85)
+  // Elevator Box (Neutral Graphite)
   const elvCx = toPxX(vc.elevator.shaftXZ.x);
   const elvCy = toPxY(vc.elevator.shaftXZ.z);
-  ctx.fillStyle = '#0369A1';
+  ctx.fillStyle = '#3F3F46';
   roundRect(ctx, elvCx - 46, elvCy - 16, 92, 32, 8);
   ctx.fill();
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 14px "Cairo", sans-serif';
-  ctx.fillText('🛗 المصعد', elvCx, elvCy + 1);
+  ctx.font = '600 14px "IBM Plex Sans Arabic", sans-serif';
+  ctx.fillText('المصعد', elvCx, elvCy + 1);
 
   if (floorId === 'F1') {
-    // Checkouts 1..5 Zone (X: -10.2 .. +0.7, Z: 10.6)
+    // Checkouts 1..5 Zone (Reserved Cashier Blue #2563EB when checkout is included!)
     const chkX = toPxX(-10.3);
     const chkY = toPxY(9.55);
     const chkW = toPxX(0.8) - chkX;
     const chkH = Math.max(32, toPxY(11.8) - chkY);
 
-    ctx.fillStyle = isCartMode ? palette.checkoutBg : '#475569';
+    ctx.fillStyle = routeData.includeCheckout ? CASHIER_ROUTE_COLOR : '#52525B';
     roundRect(ctx, chkX, chkY, chkW, chkH, 9);
     ctx.fill();
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 17px "Cairo", sans-serif';
+    ctx.font = '600 17px "IBM Plex Sans Arabic", sans-serif';
     ctx.fillText(
-      isCartMode ? '💳 النهاية: الكاشير (١–٥)' : 'منطقة الكاشير',
+      routeData.includeCheckout ? 'النهاية: الكاشير (1–5)' : 'منطقة الكاشير',
       chkX + chkW / 2,
       chkY + chkH / 2 + 1
     );
@@ -718,30 +718,32 @@ function drawFloorBlueprintPanel(
     // Bold Unmistakable START Marker ("البداية: المدخل") at F1 Entrance (X=11.0, Z=10.8)
     const entCx = toPxX(11.0);
     const entCy = toPxY(10.85);
-    const startW = 192;
-    const startH = 40;
+    const startW = 184;
+    const startH = 38;
 
     ctx.fillStyle = palette.startBg;
     ctx.strokeStyle = '#A7F3D0';
-    ctx.lineWidth = 2.5;
-    roundRect(ctx, entCx - startW / 2, entCy - startH / 2, startW, startH, 20);
+    ctx.lineWidth = 2;
+    roundRect(ctx, entCx - startW / 2, entCy - startH / 2, startW, startH, 10);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 18px "Cairo", sans-serif';
-    ctx.fillText('🚪 البداية: المدخل ⬆', entCx, entCy + 1);
+    ctx.font = '600 17px "IBM Plex Sans Arabic", sans-serif';
+    ctx.fillText('البداية: المدخل', entCx, entCy + 1);
   }
   ctx.restore();
 
   // =========================================================================
-  // DRAW FASTEST PATH POLYLINE + DIRECTIONAL ARROWHEADS
+  // DRAW DEPARTMENT-COLORED PATH SEGMENTS + RESERVED BLUE CASHIER PATH
   // =========================================================================
   const segments = routeData.floorSegments?.[floorId] || [];
   segments.forEach((seg) => {
     const pts = seg.points;
     if (!pts || pts.length < 2) return;
-    const isReturn = seg.phase === 'f1-checkout';
+    const segColor = seg.isCashier
+      ? CASHIER_ROUTE_COLOR
+      : seg.color || palette.routePrimary;
 
     // 1. High-contrast outer halo
     ctx.save();
@@ -758,8 +760,8 @@ function drawFloorBlueprintPanel(
     });
     ctx.stroke();
 
-    // 2. Bold inner route line
-    ctx.strokeStyle = isReturn ? palette.routeReturn : palette.routePrimary;
+    // 2. Bold inner department-colored (or Reserved Blue Cashier) route line
+    ctx.strokeStyle = segColor;
     ctx.lineWidth = 6.5;
     ctx.stroke();
 
@@ -814,9 +816,10 @@ function drawFloorBlueprintPanel(
     const rx = toPxX(stop.rackPosition.x);
     const ry = toPxY(stop.rackPosition.z);
 
+    const stopPinCol = stop.routeColor || '#EA580C';
     // Dashed leader line from walkway pin into the target shelf bay
     ctx.save();
-    ctx.strokeStyle = '#EA580C';
+    ctx.strokeStyle = stopPinCol;
     ctx.lineWidth = 2.5;
     ctx.setLineDash([4, 3]);
     ctx.beginPath();
@@ -836,7 +839,7 @@ function drawFloorBlueprintPanel(
 
     // Bold Numbered Stop Medallion on the walkway
     const pinR = 16;
-    ctx.fillStyle = '#EA580C';
+    ctx.fillStyle = stopPinCol;
     ctx.strokeStyle = '#FFFFFF';
     ctx.lineWidth = 3;
     ctx.beginPath();
