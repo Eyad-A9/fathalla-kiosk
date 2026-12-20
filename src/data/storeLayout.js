@@ -142,24 +142,25 @@ export const STORE_CONFIG = {
   },
 
   // Camera Presets (adapts per active floor View: F1, F2, or BOTH)
+  // Framed so 100% of the store, rear perimeter departments, and flat floor plates sit cleanly below the top HUD bar.
   cameraPresets: {
     overview: {
       id: 'overview',
       labelAr: 'نظرة عامة',
-      position: { x: -0.1, y: 29.0, z: 26.5 },
-      target: { x: -0.1, y: 0.2, z: 2.0 },
+      position: { x: 0.0, y: 44.5, z: 42.0 },
+      target: { x: 0.0, y: 0.5, z: -4.2 },
     },
     overviewF2: {
       id: 'overviewF2',
       labelAr: 'نظرة الدور التاني',
-      position: { x: -0.1, y: 34.0, z: 28.5 },
-      target: { x: -0.1, y: 5.0, z: 2.0 },
+      position: { x: 0.0, y: 49.3, z: 42.0 },
+      target: { x: 0.0, y: 5.3, z: -4.2 },
     },
     overviewBoth: {
       id: 'overviewBoth',
       labelAr: 'عرض الدورين',
-      position: { x: 14.5, y: 31.5, z: 33.5 },
-      target: { x: 0.0, y: 4.5, z: 1.5 },
+      position: { x: 12.5, y: 49.5, z: 51.5 },
+      target: { x: 0.0, y: 6.8, z: -4.0 },
     },
     entrance: {
       id: 'entrance',
@@ -182,8 +183,8 @@ export const STORE_CONFIG = {
     reset: {
       id: 'reset',
       labelAr: 'إعادة ضبط',
-      position: { x: 2.0, y: 26.0, z: 24.0 },
-      target: { x: 0.2, y: 0.3, z: 1.9 },
+      position: { x: 0.0, y: 44.5, z: 42.0 },
+      target: { x: 0.0, y: 0.5, z: -4.2 },
     },
   },
 

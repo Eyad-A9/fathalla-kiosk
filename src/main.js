@@ -1218,9 +1218,14 @@ class FathallaKioskApp {
 
     let pricing = '';
     if (showCartControls) {
-      pricing = '<div class="product-card-pricing"><strong>' + formatNumber(product.priceEGP) +
-        ' <small>ج.م</small></strong>' +
-        (product.discountPercent ? '<s>' + formatNumber(product.originalPrice) + ' ج.م</s>' : '') +
+      pricing =
+        '<div class="product-card-pricing">' +
+        '<strong class="product-price-current"><bdi>' +
+        formatNumber(product.priceEGP) +
+        ' <small>ج.م</small></bdi></strong>' +
+        (product.discountPercent
+          ? '<s class="product-price-old"><bdi>' + formatNumber(product.originalPrice) + ' ج.م</bdi></s>'
+          : '') +
         '</div>';
     }
     const aisleCode = product.floor + ' · ممر ' + product.corridorSector;
@@ -1237,12 +1242,36 @@ class FathallaKioskApp {
     const departmentTag = routeOnly
       ? ''
       : '<span class="product-department-chip">' + (product.categoryLabelAr || product.category) + '</span>';
-    return '<article class="product-card ' + (routeOnly ? 'is-route-mode ' : '') + (selected ? 'is-selected' : '') +
-      '" style="--product-accent:' + product.categoryColor + '">' +
-      '<div class="product-card-top"><span class="product-card-art">' + renderProductVisualSVG(product, 58) + '</span>' +
-      routeLocation + departmentTag + cornerBadge + '</div><div class="product-card-copy"><strong class="product-card-name">' +
-      product.nameAr + '</strong><span class="product-card-unit">' + product.unitAr +
-      '</span></div>' + pricing + '<div class="product-card-action">' + action + routeFocus + '</div></article>';
+    return (
+      '<article class="product-card ' +
+      (routeOnly ? 'is-route-mode ' : '') +
+      (selected ? 'is-selected' : '') +
+      '" style="--product-accent:' +
+      product.categoryColor +
+      '">' +
+      '<div class="product-card-body">' +
+      '<div class="product-card-top"><span class="product-card-art">' +
+      renderProductVisualSVG(product, 58) +
+      '</span>' +
+      routeLocation +
+      departmentTag +
+      cornerBadge +
+      '</div>' +
+      '<div class="product-card-copy"><strong class="product-card-name">' +
+      product.nameAr +
+      '</strong><span class="product-card-unit">' +
+      product.unitAr +
+      '</span></div>' +
+      '</div>' +
+      '<div class="product-card-footer">' +
+      pricing +
+      '<div class="product-card-action">' +
+      action +
+      routeFocus +
+      '</div>' +
+      '</div>' +
+      '</article>'
+    );
   }
 
   _bindProductGridActions() {
