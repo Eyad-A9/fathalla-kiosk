@@ -959,6 +959,34 @@ const RAW_ITEMS = [
 const toWesternDigits = (str) =>
   String(str || '').replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
 
+// Storefront merchandising data is deliberately local so discovery and promotions
+// remain available on the kiosk even when the network is unavailable.
+const PROMO_DISCOUNTS = {
+  'prod-01': { discountPercent: 15, promoTag: 'طازة اليوم' },
+  'prod-07': { discountPercent: 25, promoTag: 'عرض المخبوزات' },
+  'prod-09': { discountPercent: 20, promoTag: 'عرض خاص' },
+  'prod-12': { discountPercent: 15, promoTag: 'اختيار العيلة' },
+  'prod-14': { discountPercent: 10, promoTag: 'سعر مميز' },
+  'prod-18': { discountPercent: 20, promoTag: 'وفر أكتر' },
+  'prod-23': { discountPercent: 15, promoTag: 'عرض الألبان' },
+  'prod-27': { discountPercent: 25, promoTag: 'خصم اليوم' },
+  'prod-31': { discountPercent: 15, promoTag: 'اختيار فتح الله' },
+  'prod-35': { discountPercent: 20, promoTag: 'عرض الأجهزة' },
+  'prod-39': { discountPercent: 10, promoTag: 'سعر خاص' },
+  'prod-47': { discountPercent: 25, promoTag: 'عبوة توفير' },
+};
+const FEATURED_BEST_SELLERS = [
+  'prod-01', 'prod-02', 'prod-05', 'prod-07', 'prod-09', 'prod-13',
+  'prod-15', 'prod-21', 'prod-31', 'prod-32', 'prod-38', 'prod-45',
+];
+const FEATURED_BEST_SELLER_SET = new Set(FEATURED_BEST_SELLERS);
+const BEST_SELLER_RANK = new Map(
+  [
+    ...FEATURED_BEST_SELLERS,
+    ...RAW_ITEMS.filter((item) => item.popular && !FEATURED_BEST_SELLER_SET.has(item.id)).map((item) => item.id),
+  ].map((id, index) => [id, index + 1])
+);
+
 export const PRODUCT_CATALOG = RAW_ITEMS.map((item, catalogIndex) => {
   const loc = computeShelfSlotCoordinates({
     floor: item.floor,
@@ -969,9 +997,18 @@ export const PRODUCT_CATALOG = RAW_ITEMS.map((item, catalogIndex) => {
     lateralOffset: item.lateralOffset,
   });
   const catMeta = CATEGORY_MAP[item.category] || CATEGORY_MAP.all;
+  const promo = PROMO_DISCOUNTS[item.id] || null;
+  const discountPercent = promo?.discountPercent || 0;
 
   return {
     ...item,
+    isBestSeller: BEST_SELLER_RANK.has(item.id),
+    salesRank: BEST_SELLER_RANK.get(item.id) || null,
+    originalPrice: discountPercent
+      ? Math.round(item.priceEGP / (1 - discountPercent / 100))
+      : item.priceEGP,
+    discountPercent,
+    promoTag: promo?.promoTag || '',
     catalogIndex,
     nameAr: toWesternDigits(item.nameAr),
     unitAr: toWesternDigits(item.unitAr),

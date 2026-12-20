@@ -1,6 +1,6 @@
 # فتح الله ماركت — دليل الاتجاهات والمسار الذكي ثلاثي الأبعاد (Fathalla Market 2-Floor 3D Wayfinding Kiosk)
 
-Interactive single-page RTL Arabic **2-floor 3D hypermarket touch-kiosk** built with **Three.js ES Modules**, deterministic 128-bay multi-tier shelf coordinates (`F1` & `F2`), `InstancedMesh` 3D retail merchandise, A* + 2-opt fastest-path multi-floor routing, Dark Mode, Dual Mode (`سلة التسوق` vs `المسار فقط`), and an offline-ready 1080×1920 2D schematic route PNG exporter (`صورة المسار النهائي`).
+Interactive single-page RTL Arabic **2-floor 3D hypermarket touch-kiosk** built with **Three.js ES Modules**, deterministic 128-bay multi-tier shelf coordinates (`F1` & `F2`), `InstancedMesh` 3D retail merchandise, A* + 2-opt fastest-path multi-floor routing, Light/Dark themes, a spacious two-column catalog, and four touch-first destinations (`المنتجات المتاحة`, `الأكثر مبيعاً`, `الخصومات`, `المسار فقط`). Cart and route selections are available on demand in a slide-over drawer. The local catalog includes ranked best sellers and daily offers; the kiosk also exports an offline-ready high-contrast 1080×1920 2D route PNG (`صورة المسار النهائي`).
 
 ---
 
@@ -20,16 +20,16 @@ Because the project uses standard native ES Modules (`<script type="importmap">`
 
 ```text
 fathalla-kiosk/
-├── index.html                       # RTL Arabic Touch Kiosk layout (Dual Mode, Floor HUD, Dark Mode)
+├── index.html                       # RTL Arabic Touch Kiosk layout (four tabs, slide-over drawer, floor HUD)
 ├── styles/
 │   └── kiosk.css                    # Light/Dark CSS tokens, >=48px touch targets, portrait/landscape, @media print
 ├── src/
-│   ├── main.js                      # Dual-mode controller (Cart vs Route-Only), theme sync & timeline flow
+│   ├── main.js                      # Catalog/cart/route state, drawer, theme sync, product cards & timeline
 │   ├── data/
 │   │   ├── storeLayout.js           # Single source of truth: F1 & F2 geometry, 128 bays (A01..H16), escalators/elevator
-│   │   └── catalog.js               # 48 realistic Egyptian hypermarket products across F1 (30) & F2 (18)
+│   │   └── catalog.js               # 48 Egyptian products, ranked best sellers and 12 local promotions
 │   ├── three/
-│   │   ├── StoreScene.js            # 4-tier 3D racks, InstancedMesh 3D products, slot highlights, F2 + escalators, Dark Mode
+│   │   ├── StoreScene.js            # 4-tier racks, crisp floor decals, route medallions, signs and escalators
 │   │   └── PathPlanner.js           # Multi-floor A* orthogonal walkway graph + Nearest-Neighbor + 2-Opt TSP router
 │   ├── ui/
 │   │   └── ReceiptModal.js          # Offline blueprint preview, Fullscreen Camera Snapshot Mode, PNG download & print

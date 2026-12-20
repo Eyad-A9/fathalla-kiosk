@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&family=Tajawal:wght@400;500;600;700;800;900&family=IBM+Plex+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
 
@@ -38,49 +38,55 @@
             <div class="brand-emblem" aria-hidden="true">فتح الله</div>
             <div class="brand-titles">
               <h1>فتح الله ماركت</h1>
-              <p id="headerSubtitleText">دليل الممرات والرفوف · الدور الأرضي والدور التاني</p>
             </div>
           </div>
 
-          <button
-            type="button"
-            id="btnToggleTheme"
-            class="btn-theme-toggle"
-            aria-label="تبديل المظهر الفاتح والداكن"
-          >
-            <span id="themeToggleIcon" class="icon-slot" aria-hidden="true"></span>
-            <span id="themeToggleLabel">داكن</span>
-          </button>
+          <div class="header-actions">
+            <button type="button" id="btnToggleTheme" class="btn-theme-toggle" aria-label="تبديل المظهر الفاتح والداكن">
+              <span id="themeToggleIcon" class="icon-slot" aria-hidden="true"></span>
+              <span id="themeToggleLabel">داكن</span>
+            </button>
+            <button type="button" id="btnOpenSelectionDrawer" class="header-list-button" aria-label="فتح سلة التسوق" aria-haspopup="dialog" aria-controls="selectionDrawer" aria-expanded="false">
+              <span id="headerListIcon" class="header-list-icon" aria-hidden="true"></span>
+              <span class="header-list-copy"><strong id="headerListTitle">سلة التسوق</strong><small id="headerListSummary">0 ج.م</small></span>
+              <span id="headerListCount" class="header-list-count">0</span>
+            </button>
+          </div>
         </header>
 
-        <!-- Dual Mode Segmented Control: سلة التسوق vs المسار فقط -->
-        <div class="dual-mode-bar" role="tablist" aria-label="وضع الاستخدام">
+        <!-- Four touch-first panel destinations; cart/route also select the trip mode. -->
+        <div class="dual-mode-bar kiosk-tabs" role="tablist" aria-label="أقسام الكشك">
           <button
             type="button"
             class="mode-seg-btn is-active"
-            data-app-mode="cart"
+            data-panel-tab="products"
             role="tab"
             aria-selected="true"
           >
             <svg class="ui-svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2.5 3h2.6l2.2 11.2a2 2 0 0 0 2 1.6h8.8a2 2 0 0 0 1.9-1.5L21.5 7H6.2"/></svg>
-            <span>سلة التسوق</span>
+            <span class="tab-copy">المنتجات المتاحة</span>
           </button>
-          <button
-            type="button"
-            class="mode-seg-btn"
-            data-app-mode="route"
-            role="tab"
-            aria-selected="false"
-          >
-            <svg class="ui-svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18h4a3.5 3.5 0 0 0 0-7h-1a3.5 3.5 0 0 1 0-7h4"/></svg>
-            <span>المسار فقط</span>
+          <button type="button" class="mode-seg-btn" data-panel-tab="bestsellers" role="tab" aria-selected="false">
+            <svg class="ui-svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.3 5 5.5.7-4 3.8 1 5.4-4.8-2.7-4.8 2.7 1-5.4-4-3.8 5.5-.7L12 3Z"/><path d="M5 21h14"/></svg>
+            <span class="tab-copy">الأكثر مبيعاً</span>
+            <span class="tab-count tab-count-static">12</span>
+          </button>
+          <button type="button" class="mode-seg-btn" data-panel-tab="deals" role="tab" aria-selected="false">
+            <svg class="ui-svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3.4 13.4a2 2 0 0 1 0-2.8l7.2-7.2a2 2 0 0 1 1.4-.6H19a2 2 0 0 1 2 2v7a2 2 0 0 1-.4 1.4Z"/><circle cx="16.5" cy="7.5" r="1"/></svg>
+            <span class="tab-copy">الخصومات</span>
+            <span class="tab-count tab-count-deal">12</span>
+          </button>
+          <button type="button" class="mode-seg-btn" data-panel-tab="route" role="tab" aria-selected="false">
+            <svg class="ui-svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18h4a3.5 3.5 0 0 0 0-7h-1a3.5 3.5 0 0 1 0-7h4"/></svg>
+            <span class="tab-copy">المسار فقط</span><span class="tab-count" id="routeTabCount">0</span>
           </button>
         </div>
+        <div id="appToast" class="app-toast" role="status" aria-live="polite"></div>
 
         <!-- ==================== VIEW 1: PRODUCT & WAYPOINT DIRECTORY ==================== -->
         <div id="selectionView" class="panel-view">
           <!-- Search Input Area + Integrated "الأكثر مبيعاً" (Best Sellers) Quick Suggestions -->
-          <div class="search-bar-wrap" id="searchAreaWrap">
+          <div class="search-bar-wrap" id="searchAreaWrap" data-catalog-chrome>
             <div class="search-field">
               <span class="search-icon" aria-hidden="true">
                 <svg class="ui-svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -102,38 +108,9 @@
               </button>
             </div>
 
-            <!-- Best Sellers ("الأكثر مبيعاً") inside Search Input Area when focused/empty -->
-            <div id="bestSellersPanel" class="best-sellers-panel" aria-label="الأكثر مبيعاً">
-              <div class="best-sellers-head">
-                <span class="best-sellers-title">الأكثر مبيعاً</span>
-                <span class="best-sellers-hint">اختيار سريع بدون كتابة</span>
-              </div>
-              <div id="bestSellersList" class="best-sellers-strip"></div>
-            </div>
-
-            <!-- Instant 1-Tap Route Bar shown in Route-Only mode while typing a search -->
-            <button
-              type="button"
-              id="btnInstantSearchRoute"
-              class="btn-instant-search-route"
-              hidden
-            ></button>
           </div>
 
-          <!-- Floor Filter + Department Category Filter -->
-          <div class="filters-section">
-            <div class="catalog-floor-pills" role="group" aria-label="تصفية حسب الدور">
-              <button type="button" class="cat-floor-pill is-active" data-cat-floor="ALL">
-                كل الأدوار (48)
-              </button>
-              <button type="button" class="cat-floor-pill" data-cat-floor="F1">
-                الدور الأرضي <bdi>F1</bdi>
-              </button>
-              <button type="button" class="cat-floor-pill" data-cat-floor="F2">
-                الدور التاني <bdi>F2</bdi>
-              </button>
-            </div>
-
+          <div class="filters-section" data-catalog-chrome>
             <nav
               id="categoryChipsBar"
               class="category-chips-strip"
@@ -146,27 +123,11 @@
             <div id="catalogItemsList" class="catalog-list"></div>
           </div>
 
-          <!-- Selected Items Tray + Primary Route Action -->
-          <div class="selected-tray">
-            <div class="selected-tray-header">
-              <div class="tray-summary-meta">
-                <span class="tray-title" id="trayTitleLabel">
-                  سلة التسوق (<strong id="selectedCountNum">0</strong>)
-                </span>
-                <span id="trayTotalPriceBadge" class="tray-total-badge">0 ج.م</span>
-              </div>
-
-              <button type="button" id="btnClearAll" class="btn-text-clear" hidden>
-                مسح الكل
-              </button>
-            </div>
-
-            <div id="selectedChipsContainer" class="selected-chips-wrap"></div>
-
+          <div class="selected-tray sticky-action-bar">
             <div class="tray-cta-row">
               <button type="button" id="btnShowEasyRoute" class="btn-primary-route">
                 <svg class="ui-svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18h4a3.5 3.5 0 0 0 0-7h-1a3.5 3.5 0 0 1 0-7h4"/></svg>
-                <span id="primaryRouteBtnLabel">عرض المسار</span>
+                <span id="primaryRouteBtnLabel">عرض المسار وتأكيد القائمة</span>
               </button>
               <button
                 type="button"
@@ -179,6 +140,31 @@
               </button>
             </div>
           </div>
+        </div>
+
+        <div id="selectionDrawerLayer" class="drawer-layer" hidden aria-hidden="true">
+          <button type="button" id="btnDrawerBackdrop" class="drawer-backdrop" aria-label="إغلاق القائمة"></button>
+          <section id="selectionDrawer" class="selection-drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+            <header class="drawer-header">
+              <div>
+                <h2 id="drawerTitle">سلة التسوق</h2>
+                <p id="drawerSubtitle">راجع اختياراتك قبل ما نرسم المسار</p>
+              </div>
+              <div class="drawer-header-actions">
+                <button type="button" id="btnDrawerClearAll" class="drawer-clear-button">مسح الكل</button>
+                <button type="button" id="btnDrawerClose" class="drawer-close-button" aria-label="متابعة التصفح">×</button>
+              </div>
+            </header>
+            <div id="drawerSummary" class="drawer-summary"></div>
+            <div id="drawerSelectedItems" class="drawer-items"></div>
+            <footer class="drawer-footer">
+              <button type="button" id="btnDrawerShowRoute" class="btn-primary-route">
+                <span id="drawerRouteLabel">عرض المسار وتأكيد القائمة</span>
+                <span id="drawerRouteCount" class="action-count-badge">0</span>
+              </button>
+              <button type="button" id="btnDrawerContinue" class="drawer-continue-button">متابعة التصفح</button>
+            </footer>
+          </section>
         </div>
 
         <!-- ==================== VIEW 2: ROUTE VIEW ("عرض المسار") ==================== -->

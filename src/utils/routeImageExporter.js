@@ -654,11 +654,11 @@ function drawFloorBlueprintPanel(
     const cx = toPxX(corr.walkX);
     const cy = toPxY(0.0);
     ctx.fillStyle = corr.color;
-    roundRect(ctx, cx - 44, cy - 15, 88, 30, 15);
+    roundRect(ctx, cx - 76, cy - 26, 152, 52, 26);
     ctx.fill();
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 16px "Cairo", sans-serif';
+    ctx.font = '900 28px "Cairo", "Tajawal", sans-serif';
     ctx.fillText(corr.nameAr, cx, cy + 1);
   });
   ctx.restore();
@@ -718,19 +718,19 @@ function drawFloorBlueprintPanel(
     // Bold Unmistakable START Marker ("البداية: المدخل") at F1 Entrance (X=11.0, Z=10.8)
     const entCx = toPxX(11.0);
     const entCy = toPxY(10.85);
-    const startW = 184;
-    const startH = 38;
+    const startW = 292;
+    const startH = 66;
 
     ctx.fillStyle = palette.startBg;
     ctx.strokeStyle = '#A7F3D0';
-    ctx.lineWidth = 2;
-    roundRect(ctx, entCx - startW / 2, entCy - startH / 2, startW, startH, 10);
+    ctx.lineWidth = 3;
+    roundRect(ctx, entCx - startW / 2, entCy - startH / 2, startW, startH, 18);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '600 17px "IBM Plex Sans Arabic", sans-serif';
-    ctx.fillText('البداية: المدخل', entCx, entCy + 1);
+    ctx.font = '900 29px "Cairo", "Tajawal", sans-serif';
+    ctx.fillText('البداية · المدخل', entCx, entCy + 1);
   }
   ctx.restore();
 
@@ -750,7 +750,7 @@ function drawFloorBlueprintPanel(
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = palette.routeHalo;
-    ctx.lineWidth = 11;
+    ctx.lineWidth = 19;
     ctx.beginPath();
     pts.forEach((pt, idx) => {
       const px = toPxX(pt.x);
@@ -762,12 +762,12 @@ function drawFloorBlueprintPanel(
 
     // 2. Bold inner department-colored (or Reserved Blue Cashier) route line
     ctx.strokeStyle = segColor;
-    ctx.lineWidth = 6.5;
+    ctx.lineWidth = 12;
     ctx.stroke();
 
     // 3. Spaced directional arrowheads along path segments
     let accum = 0;
-    const arrowSpacing = 82;
+    const arrowSpacing = 62;
     for (let i = 1; i < pts.length; i++) {
       const x1 = toPxX(pts[i - 1].x);
       const y1 = toPxY(pts[i - 1].z);
@@ -783,7 +783,7 @@ function drawFloorBlueprintPanel(
           const t = d / segLen;
           const ax = x1 + (x2 - x1) * t;
           const ay = y1 + (y2 - y1) * t;
-          drawArrowHead(ctx, ax, ay, angle, 7.5, palette.routeArrow);
+          drawArrowHead(ctx, ax, ay, angle, 13, palette.routeArrow);
         }
         d += arrowSpacing;
       }
@@ -799,9 +799,9 @@ function drawFloorBlueprintPanel(
     const sy = toPxY(startPt.z);
     ctx.fillStyle = '#059669';
     ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.arc(sx, sy, 10, 0, Math.PI * 2);
+    ctx.arc(sx, sy, 18, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   }
@@ -820,7 +820,7 @@ function drawFloorBlueprintPanel(
     // Dashed leader line from walkway pin into the target shelf bay
     ctx.save();
     ctx.strokeStyle = stopPinCol;
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 3.5;
     ctx.setLineDash([4, 3]);
     ctx.beginPath();
     ctx.moveTo(wx, wy);
@@ -833,22 +833,22 @@ function drawFloorBlueprintPanel(
     ctx.strokeStyle = '#0F172A';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.arc(rx, ry, 5.5, 0, Math.PI * 2);
+    ctx.arc(rx, ry, 7.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     // Bold Numbered Stop Medallion on the walkway
-    const pinR = 16;
+    const pinR = 28;
     ctx.fillStyle = stopPinCol;
     ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.arc(wx, wy, pinR, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 17px "Cairo", sans-serif';
+    ctx.font = '900 28px "Cairo", "Tajawal", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(String(stop.stopNumber), wx, wy + 1);

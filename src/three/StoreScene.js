@@ -59,6 +59,10 @@ export class StoreScene {
       F1: new THREE.Group(),
       F2: new THREE.Group(),
     };
+    this.floorDecalGroups = {
+      F1: new THREE.Group(),
+      F2: new THREE.Group(),
+    };
     this.floorRouteGroups = {
       F1: new THREE.Group(),
       F2: new THREE.Group(),
@@ -69,6 +73,7 @@ export class StoreScene {
 
     this.projectedLabels = [];
     this.activeRouteTextures = [];
+    this.verticalRouteTextures = [];
     this.focusedProduct = null;
     this.panelHoveredProduct = null;
     this.hoveredBayCode = null;
@@ -103,6 +108,7 @@ export class StoreScene {
     this.themeMaterials = {};
     this.lights = {};
     this.animatedPins = [];
+    this.routePulseMeshes = [];
 
     this._initEngine();
     this._initSharedMaterials();
@@ -112,11 +118,18 @@ export class StoreScene {
     this._buildFloor1ShellAndLandmarks();
     this._buildFloor2ShellAndAtrium();
     this._buildAllDeterministicBaysAndInstancedStock();
-    this._buildCorridorFloorDecals();
     this._rebuildVerticalConnectors(this.currentF2Y);
 
-    this.floorGroups.F1.add(this.floorMarkersGroups.F1, this.floorRouteGroups.F1);
-    this.floorGroups.F2.add(this.floorMarkersGroups.F2, this.floorRouteGroups.F2);
+    this.floorGroups.F1.add(
+      this.floorMarkersGroups.F1,
+      this.floorRouteGroups.F1,
+      this.floorDecalGroups.F1
+    );
+    this.floorGroups.F2.add(
+      this.floorMarkersGroups.F2,
+      this.floorRouteGroups.F2,
+      this.floorDecalGroups.F2
+    );
     this.floorGroups.F2.position.y = this.currentF2Y;
 
     this.scene.add(
@@ -163,9 +176,13 @@ export class StoreScene {
       powerPreference: 'high-performance',
     });
     this.renderer.setSize(width, height);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    // Keep the kiosk responsive on integrated GPUs while retaining crisp 1.5x output.
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // The store architecture is static; avoid re-rendering the large shadow map every frame.
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
     this.container.appendChild(this.renderer.domElement);
@@ -306,14 +323,14 @@ export class StoreScene {
     // Update Lights
     this.lights.hemi.color.setHex(isDark ? 0x93c5fd : 0xffffff);
     this.lights.hemi.groundColor.setHex(isDark ? 0x0f172a : 0xdbe3ec);
-    this.lights.hemi.intensity = isDark ? 0.72 : 1.25;
+    this.lights.hemi.intensity = isDark ? 0.95 : 1.42;
 
     this.lights.sun.color.setHex(isDark ? 0xe2e8f0 : 0xfffdf8);
-    this.lights.sun.intensity = isDark ? 0.95 : 1.45;
-    this.lights.coolFill.intensity = isDark ? 0.45 : 0.55;
-    this.lights.bakeryWarm.intensity = isDark ? 1.35 : 0.85;
-    this.lights.dairyCool.intensity = isDark ? 1.45 : 0.95;
-    this.lights.f2Showroom.intensity = isDark ? 1.3 : 0.9;
+    this.lights.sun.intensity = isDark ? 1.12 : 1.62;
+    this.lights.coolFill.intensity = isDark ? 0.68 : 0.72;
+    this.lights.bakeryWarm.intensity = isDark ? 1.55 : 1.12;
+    this.lights.dairyCool.intensity = isDark ? 1.55 : 1.15;
+    this.lights.f2Showroom.intensity = isDark ? 1.5 : 1.1;
 
     // Update Surface & Rack Materials
     const m = this.themeMaterials;
@@ -336,6 +353,7 @@ export class StoreScene {
     m.glassCurtain.color.setHex(isDark ? 0x38bdf8 : 0x93c5fd);
     m.glassCurtain.opacity = isDark ? 0.24 : 0.32;
 
+    this._buildCorridorFloorDecals();
     // Refresh active highlights & route glow intensity for Dark/Light contrast
     this.updateSelectedItems(Array.from(this.selectedCartMap.values()));
     if (this.routeActive && this.lastRouteData) {
@@ -386,6 +404,9 @@ export class StoreScene {
     // Update raycastable interactive hitboxes so hidden floors cannot intercept taps
     this._syncInteractiveHitboxes();
     this._rebuildHTMLOverlays();
+    if (this.renderer && !this.renderer.shadowMap.autoUpdate) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
 
     if (flyCamera) {
       if (valid === 'F1') this.flyToPreset('overview');
@@ -439,47 +460,68 @@ export class StoreScene {
     ctx.beginPath();
     ctx.roundRect(4, 4, width - 8, height - 8, borderRadius);
     ctx.fill();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(6, 6, width - 12, height - 12, borderRadius);
+    ctx.stroke();
 
     ctx.fillStyle = accent;
     ctx.beginPath();
-    ctx.roundRect(4, 4, width - 8, 16, [borderRadius, borderRadius, 0, 0]);
+    ctx.roundRect(5, 5, width - 10, 12, [borderRadius, borderRadius, 0, 0]);
     ctx.fill();
 
     let textCenterX = width / 2;
+    let textMaxWidth = width - 32;
     if (badgeText) {
-      const bw = Math.min(136, width * 0.28);
+      const badgeWidth = Math.min(136, width * 0.28);
       ctx.fillStyle = accent;
       ctx.beginPath();
-      ctx.roundRect(width - bw - 18, 30, bw, height - 48, 14);
+      ctx.roundRect(width - badgeWidth - 16, 24, badgeWidth, height - 40, 14);
       ctx.fill();
 
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = '800 42px "Cairo", "Segoe UI", sans-serif';
+      let badgeFont = Math.min(48, Math.round(height * 0.28));
+      ctx.font = '900 ' + badgeFont + 'px Cairo, Tajawal, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(badgeText, width - bw / 2 - 18, 30 + (height - 48) / 2);
-
-      textCenterX = (width - bw - 26) / 2 + 8;
+      while (ctx.measureText(badgeText).width > badgeWidth - 16 && badgeFont > 18) {
+        badgeFont -= 2;
+        ctx.font = '900 ' + badgeFont + 'px Cairo, Tajawal, sans-serif';
+      }
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillText(badgeText, width - badgeWidth / 2 - 16, height / 2);
+      textCenterX = (width - badgeWidth - 30) / 2 + 8;
+      textMaxWidth = width - badgeWidth - 44;
     }
 
-    ctx.fillStyle = textColor;
+    ctx.direction = 'rtl';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `800 ${subtitleAr ? 35 : 44}px "Cairo", "Tajawal", sans-serif`;
-    ctx.fillText(titleAr, textCenterX, subtitleAr ? height * 0.45 : height * 0.56);
+    let titleFont = subtitleAr ? Math.min(44, Math.round(height * 0.29)) : Math.min(52, Math.round(height * 0.34));
+    ctx.font = '900 ' + titleFont + 'px Cairo, Tajawal, sans-serif';
+    while (ctx.measureText(titleAr).width > textMaxWidth && titleFont > 18) {
+      titleFont -= 2;
+      ctx.font = '900 ' + titleFont + 'px Cairo, Tajawal, sans-serif';
+    }
+    ctx.fillStyle = textColor;
+    ctx.fillText(titleAr, textCenterX, subtitleAr ? height * 0.43 : height * 0.56);
 
     if (subtitleAr) {
-      ctx.fillStyle = '#CBD5E1';
-      ctx.font = '600 22px "Tajawal", "Cairo", sans-serif';
-      ctx.fillText(subtitleAr, textCenterX, height * 0.77);
+      let subtitleFont = Math.min(28, Math.round(height * 0.18));
+      ctx.font = '800 ' + subtitleFont + 'px Cairo, Tajawal, sans-serif';
+      while (ctx.measureText(subtitleAr).width > textMaxWidth && subtitleFont > 14) {
+        subtitleFont -= 1;
+        ctx.font = '800 ' + subtitleFont + 'px Cairo, Tajawal, sans-serif';
+      }
+      ctx.fillStyle = textColor;
+      ctx.fillText(subtitleAr, textCenterX, height * 0.76);
     }
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
     return tex;
   }
-
   _createTiledFloorTexture(isDark = false) {
     const canvas = document.createElement('canvas');
     canvas.width = 512;
@@ -605,31 +647,6 @@ export class StoreScene {
     frontRail.position.set(-0.2, 0.86, 13.2);
     f1.add(frontRail);
 
-    // Department Wall Banners on F1
-    const addWallBanner = (group, x, y, z, rotY, titleAr, subtitleAr, accent) => {
-      const tex = this._createSignTexture({
-        width: 560,
-        height: 140,
-        bg: '#0F172A',
-        accent,
-        titleAr,
-        subtitleAr,
-      });
-      const sign = new THREE.Mesh(
-        new THREE.PlaneGeometry(4.4, 1.08),
-        new THREE.MeshBasicMaterial({ map: tex })
-      );
-      sign.position.set(x, y, z);
-      sign.rotation.y = rotY;
-      group.add(sign);
-    };
-
-    addWallBanner(f1, 10.6, 2.95, -12.08, 0, 'مخبوزات وفرن فتح الله', 'FRESH BAKERY & PASTRY', '#D97706');
-    addWallBanner(f1, 3.0, 2.95, -12.08, 0, 'جزارة اللحوم والدواجن', 'FRESH BUTCHERY & POULTRY', '#DC2626');
-    addWallBanner(f1, -4.5, 2.95, -12.08, 0, 'ثلاجات الألبان والجبنات', 'CHILLED DAIRY & CHEESE', '#CA8A04');
-    addWallBanner(f1, -11.8, 2.95, -12.08, 0, 'المنظفات والعناية اليومية', 'DAILY CLEANING & PAPER', '#7C3AED');
-    addWallBanner(f1, 15.78, 2.9, 3.8, -Math.PI / 2, 'الفواكه والخضروات الطازجة', 'FRESH PRODUCE MARKET', '#16A34A');
-
     // Entrance Gate & Kiosk + Checkouts on F1
     this._buildEntranceAndCheckouts(f1);
   }
@@ -647,30 +664,12 @@ export class StoreScene {
     rightPillar.position.x = 2.1;
     entGroup.add(leftPillar, rightPillar);
 
-    const archSignTex = this._createSignTexture({
-      width: 560,
-      height: 150,
-      bg: '#065F46',
-      accent: '#10B981',
-      titleAr: 'مدخل فتح الله ماركت (F1)',
-      subtitleAr: 'ENTRANCE · البداية هنا',
-    });
     const archHeader = new THREE.Mesh(
       new THREE.BoxGeometry(4.6, 0.95, 0.36),
       new THREE.MeshStandardMaterial({ color: 0x065f46, roughness: 0.4 })
     );
     archHeader.position.set(0, 2.85, 0.8);
     entGroup.add(archHeader);
-
-    const archPlaneFront = new THREE.Mesh(
-      new THREE.PlaneGeometry(4.4, 0.88),
-      new THREE.MeshBasicMaterial({ map: archSignTex })
-    );
-    archPlaneFront.position.set(0, 2.85, 0.99);
-    const archPlaneBack = archPlaneFront.clone();
-    archPlaneBack.position.z = 0.61;
-    archPlaneBack.rotation.y = Math.PI;
-    entGroup.add(archPlaneFront, archPlaneBack);
 
     const welcomeCarpet = new THREE.Mesh(
       new THREE.PlaneGeometry(3.6, 2.2),
@@ -761,6 +760,41 @@ export class StoreScene {
       entGroup.add(cart);
     }
 
+    // Small planted welcome accents beside the entrance arch soften the retail geometry.
+    const planterMat = new THREE.MeshStandardMaterial({ color: 0xc96d44, roughness: 0.72 });
+    const foliageMat = new THREE.MeshStandardMaterial({ color: 0x22a06b, roughness: 0.78 });
+    const foliageLightMat = new THREE.MeshStandardMaterial({ color: 0x65c991, roughness: 0.8 });
+    [
+      { x: -2.95, z: 0.28 },
+      { x: 2.95, z: 0.28 },
+    ].forEach(({ x, z }) => {
+      const planter = new THREE.Group();
+      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.27, 0.42, 14), planterMat);
+      pot.position.y = 0.21;
+      const soil = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.28, 0.28, 0.035, 14),
+        new THREE.MeshStandardMaterial({ color: 0x4b3628, roughness: 1 })
+      );
+      soil.position.y = 0.43;
+      planter.add(pot, soil);
+      [
+        [-0.18, 0.78, 0],
+        [0.18, 0.84, 0.03],
+        [0, 0.98, -0.12],
+        [0.02, 1.08, 0.14],
+      ].forEach(([lx, ly, lz], index) => {
+        const leaf = new THREE.Mesh(
+          new THREE.SphereGeometry(index > 1 ? 0.16 : 0.2, 10, 8),
+          index % 2 ? foliageLightMat : foliageMat
+        );
+        leaf.scale.set(0.72, 1.45, 0.72);
+        leaf.position.set(lx, ly, lz);
+        planter.add(leaf);
+      });
+      planter.position.set(x, 0, z);
+      entGroup.add(planter);
+    });
+
     targetGroup.add(entGroup);
 
     // 2. CHECKOUT COUNTERS (5 Lanes: X = -9.8 to +0.2, Z = +10.6)
@@ -792,48 +826,8 @@ export class StoreScene {
       belt.position.set(-0.18, 0.88, 0);
       lane.add(belt);
 
-      const lampPole = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.035, 0.035, 1.35, 10),
-        new THREE.MeshStandardMaterial({ color: 0x94a3b8 })
-      );
-      lampPole.position.set(0.38, 1.52, -0.82);
-      const numTex = this._createSignTexture({
-        width: 128,
-        height: 128,
-        bg: '#EA580C',
-        accent: '#0F172A',
-        titleAr: String(idx + 1),
-        borderRadius: 16,
-      });
-      const lampBox = new THREE.Mesh(
-        new THREE.BoxGeometry(0.44, 0.44, 0.44),
-        new THREE.MeshBasicMaterial({ map: numTex })
-      );
-      lampBox.position.set(0.38, 2.22, -0.82);
-      lane.add(lampPole, lampBox);
-
       targetGroup.add(lane);
     });
-
-    const chkBannerTex = this._createSignTexture({
-      width: 560,
-      height: 140,
-      bg: '#0F172A',
-      accent: CASHIER_ROUTE_COLOR,
-      titleAr: 'الكاشير والمحاسبة (1 – 5)',
-      subtitleAr: 'CHECKOUT COUNTERS & EXIT',
-    });
-    const chkBanner = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.92, 0.16), this.themeMaterials.trimNavy);
-    chkBanner.position.set(-4.8, 3.25, 10.6);
-    const chkFace1 = new THREE.Mesh(
-      new THREE.PlaneGeometry(5.4, 0.86),
-      new THREE.MeshBasicMaterial({ map: chkBannerTex })
-    );
-    chkFace1.position.set(-4.8, 3.25, 10.69);
-    const chkFace2 = chkFace1.clone();
-    chkFace2.position.z = 10.51;
-    chkFace2.rotation.y = Math.PI;
-    targetGroup.add(chkBanner, chkFace1, chkFace2);
 
     // Reserved Blue (#2563EB) Cashier Zone Highlight Pad & Outline
     this.cashierHighlightGroup = new THREE.Group();
@@ -964,29 +958,6 @@ export class StoreScene {
     frontGlassF2.position.set(0, 0.46, 13.2);
     f2.add(frontGlassF2);
 
-    // F2 Department Wall Banners
-    const addBannerF2 = (x, y, z, rotY, titleAr, subtitleAr, accent) => {
-      const tex = this._createSignTexture({
-        width: 560,
-        height: 140,
-        bg: '#0F172A',
-        accent,
-        titleAr,
-        subtitleAr,
-      });
-      const sign = new THREE.Mesh(
-        new THREE.PlaneGeometry(4.4, 1.05),
-        new THREE.MeshBasicMaterial({ map: tex })
-      );
-      sign.position.set(x, y, z);
-      sign.rotation.y = rotY;
-      f2.add(sign);
-    };
-
-    addBannerF2(10.6, 2.55, -12.08, 0, 'الأجهزة المنزلية والشاشات (F2)', 'APPLIANCES & SMART TVs', '#B45309');
-    addBannerF2(3.0, 2.55, -12.08, 0, 'أدوات المطبخ والمائدة (F2)', 'KITCHENWARE & COOKWARE', '#C2410C');
-    addBannerF2(-4.5, 2.55, -12.08, 0, 'ملابس ومفروشات وألعاب (F2)', 'TEXTILES, APPAREL & TOYS', '#C026D3');
-    addBannerF2(-11.8, 2.55, -12.08, 0, 'منظفات وعبوات التوفير (F2)', 'BULK CLEANING & PAPER', '#65A30D');
   }
 
   /**
@@ -1091,27 +1062,6 @@ export class StoreScene {
       endPlate.position.set(xEnd, yEnd + 0.025, zCenter);
       unit.add(startPlate, endPlate);
 
-      // Crisp Bilingual Portal Sign at entry landing
-      const signTex = this._createSignTexture({
-        width: 360,
-        height: 112,
-        bg: '#0F172A',
-        accent: `#${new THREE.Color(accentHex).getHexString()}`,
-        titleAr: labelAr,
-        badgeText: badgeAr,
-      });
-      const signPole = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.035, 0.035, 2.2, 8),
-        new THREE.MeshStandardMaterial({ color: 0x64748b })
-      );
-      signPole.position.set(xStart, yStart + 1.1, zCenter - 0.55);
-      const signBoard = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.75, 0.54),
-        new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide })
-      );
-      signBoard.position.set(xStart, yStart + 2.25, zCenter - 0.55);
-      unit.add(signPole, signBoard);
-
       this.verticalConnectorsGroup.add(unit);
     };
 
@@ -1192,32 +1142,12 @@ export class StoreScene {
       metalness: 0.65,
       roughness: 0.25,
     });
-    [0, floor2Height].forEach((ly, idx) => {
+    [0, floor2Height].forEach((ly) => {
       [-0.36, 0.36].forEach((dx) => {
         const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.68, 2.1, 0.06), doorMat);
         doorLeaf.position.set(dx, ly + 1.05, -0.86);
         elevGroup.add(doorLeaf);
       });
-
-      const headerTex = this._createSignTexture({
-        width: 340,
-        height: 96,
-        bg: '#18181B',
-        accent: '#71717A',
-        titleAr: idx === 0 ? 'المصعد · صعود F2' : 'المصعد · نزول F1',
-        badgeText: idx === 0 ? 'F2' : 'F1',
-      });
-      const headerSign = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.85, 0.52),
-        new THREE.MeshBasicMaterial({ map: headerTex })
-      );
-      headerSign.position.set(0, ly + 2.42, -0.88);
-      headerSign.rotation.y = Math.PI; // Faces -Z toward Front Boulevard Z=8.0!
-      // Add second face facing +Z for front camera visibility
-      const headerFront = headerSign.clone();
-      headerFront.rotation.y = 0;
-      headerFront.position.z = -0.85;
-      elevGroup.add(headerSign, headerFront);
     });
 
     this.verticalConnectorsGroup.add(elevGroup);
@@ -1508,28 +1438,6 @@ export class StoreScene {
         }
       });
 
-      // Crisp Bay Code Top Signplate (e.g. "A01", "E07")
-      const codeTex = this._createSignTexture({
-        width: 210,
-        height: 88,
-        bg: '#0F172A',
-        accent: corridorMeta.color,
-        titleAr: bay.bayCode,
-        borderRadius: 14,
-      });
-      const signY =
-        bay.fixtureType === 'produce'
-          ? 1.52
-          : bay.fixtureType === 'butcher' || bay.fixtureType === 'bakery'
-          ? 1.82
-          : 2.38;
-      const codePlate = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.7, 0.3),
-        new THREE.MeshBasicMaterial({ map: codeTex, side: THREE.DoubleSide })
-      );
-      codePlate.position.set(0, signY, 0.14);
-      bayGroup.add(codePlate);
-
       // Subtle floor pad right in front of the active bay
       const floorPad = new THREE.Mesh(
         new THREE.PlaneGeometry(w + 0.08, 0.48),
@@ -1545,11 +1453,12 @@ export class StoreScene {
       bayGroup.add(floorPad);
 
       // Generous invisible raycast hitbox (detects both bayCode AND exact shelfLevel 1..4 from hit Y!)
+      const hitboxHeight = Math.max(2.8, Math.max(...Object.values(deckHeights)) + 0.45);
       const hitbox = new THREE.Mesh(
-        new THREE.BoxGeometry(w + 0.08, signY + 0.15, d + 0.22),
+        new THREE.BoxGeometry(w + 0.08, hitboxHeight, d + 0.22),
         new THREE.MeshBasicMaterial({ visible: false })
       );
-      hitbox.position.set(0, (signY + 0.15) / 2, 0.05);
+      hitbox.position.set(0, hitboxHeight / 2, 0.05);
       hitbox.userData = { bayCode: bay.bayCode, floor: bay.floor };
       bayGroup.add(hitbox);
 
@@ -1625,168 +1534,183 @@ export class StoreScene {
    * Builds flat floor-mounted aisle labels/decals directly on the floor at the entrance
    * and mid/rear intersections of every corridor (replacing all hanging overhead signs).
    */
-  _createFloorDecalTexture({ titleAr, subtitleAr, badgeCode, accentColor, compact = false }) {
-    const width = compact ? 420 : 560;
-    const height = compact ? 136 : 196;
+  _createFloorDecalTexture({ titleAr, subtitleAr = '', badgeCode, accentColor }) {
     const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
+    canvas.width = 1024;
+    canvas.height = 512;
     const ctx = canvas.getContext('2d');
+    const plateAspect = 3.0;
+    const bandH = canvas.width / plateAspect;
+    const bandY = (canvas.height - bandH) / 2;
 
-    // Architectural dark-graphite floor plate with crisp rounded corners
-    ctx.fillStyle = 'rgba(20, 20, 22, 0.92)';
+    ctx.fillStyle = '#0F172A';
     ctx.beginPath();
-    ctx.roundRect(4, 4, width - 8, height - 8, 18);
+    ctx.roundRect(10, bandY + 4, 1004, bandH - 8, 48);
     ctx.fill();
-
-    // Subtle hairline border
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 14;
     ctx.beginPath();
-    ctx.roundRect(4, 4, width - 8, height - 8, 18);
+    ctx.roundRect(15, bandY + 9, 994, bandH - 18, 42);
     ctx.stroke();
 
-    // Department/corridor accent bar on right edge (RTL start)
-    const badgeW = compact ? 92 : 116;
+    const badgeW = 232;
     ctx.fillStyle = accentColor;
     ctx.beginPath();
-    ctx.roundRect(width - badgeW - 14, 14, badgeW, height - 28, 12);
+    ctx.roundRect(1006 - badgeW - 18, bandY + 22, badgeW, bandH - 44, 36);
     ctx.fill();
-
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = `600 ${compact ? 38 : 48}px "IBM Plex Sans", "IBM Plex Sans Arabic", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(badgeCode, width - badgeW / 2 - 14, height / 2 + 1);
+    let badgeSize = 122;
+    ctx.font = '900 ' + badgeSize + 'px Cairo, Tajawal, sans-serif';
+    while (ctx.measureText(badgeCode).width > badgeW - 26 && badgeSize > 58) {
+      badgeSize -= 4;
+      ctx.font = '900 ' + badgeSize + 'px Cairo, Tajawal, sans-serif';
+    }
+    ctx.fillText(badgeCode, 1006 - badgeW / 2 - 18, bandY + bandH / 2);
 
-    const textCenterX = (width - badgeW - 24) / 2 + 8;
-    ctx.fillStyle = '#FAFAFA';
-    ctx.font = `600 ${compact ? 31 : 38}px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
-    ctx.fillText(titleAr, textCenterX, subtitleAr && !compact ? height * 0.42 : height * 0.52);
+    const textCenterX = (1006 - badgeW - 42) / 2 + 12;
+    ctx.direction = 'rtl';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#FFFFFF';
+    let titleSize = 120;
+    ctx.font = '900 ' + titleSize + 'px Cairo, Tajawal, sans-serif';
+    while (ctx.measureText(titleAr).width > 700 && titleSize > 78) {
+      titleSize -= 3;
+      ctx.font = '900 ' + titleSize + 'px Cairo, Tajawal, sans-serif';
+    }
+    ctx.fillText(titleAr, textCenterX, bandY + (subtitleAr ? 118 : bandH / 2));
 
-    if (subtitleAr && !compact) {
-      ctx.fillStyle = '#D4D4D8';
-      ctx.font = '500 22px "IBM Plex Sans Arabic", "Tajawal", sans-serif';
-      ctx.fillText(subtitleAr, textCenterX, height * 0.75);
+    if (subtitleAr) {
+      let subtitleSize = 90;
+      ctx.font = '900 ' + subtitleSize + 'px Cairo, Tajawal, sans-serif';
+      while (ctx.measureText(subtitleAr).width > 700 && subtitleSize > 56) {
+        subtitleSize -= 3;
+        ctx.font = '900 ' + subtitleSize + 'px Cairo, Tajawal, sans-serif';
+      }
+      ctx.fillText(subtitleAr, textCenterX, bandY + 245);
     }
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.repeat.set(1, bandH / canvas.height);
+    tex.offset.set(0, bandY / canvas.height);
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
     return tex;
   }
-
   _buildCorridorFloorDecals() {
-    Object.values(STORE_CONFIG.corridors).forEach((corr) => {
-      const targetFloorGroup = this.floorGroups[corr.floor];
-      const titleText = corr.floorDecalTitleAr || `${corr.nameAr} · رقم ${corr.order}`;
+    Object.values(this.floorDecalGroups).forEach((group) => this._clearGroup(group));
 
-      // 1. Primary Front-Entrance Floor Decal (Z = +6.85, angled flat for top-down reading)
-      const entranceTex = this._createFloorDecalTexture({
-        titleAr: titleText,
-        subtitleAr: corr.subtitleAr,
-        badgeCode: `${corr.code}${corr.order}`,
-        accentColor: corr.color,
-        compact: false,
-      });
-
-      const entranceMat = new THREE.MeshBasicMaterial({
-        map: entranceTex,
-        transparent: true,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
-      });
-
-      const entranceDecal = new THREE.Mesh(new THREE.PlaneGeometry(2.48, 0.88), entranceMat);
-      entranceDecal.rotation.x = -Math.PI / 2;
-      entranceDecal.position.set(corr.walkX, 0.017, 6.85);
-      targetFloorGroup.add(entranceDecal);
-
-      // 2. Compact Center & Rear Aisle Floor Decals (Z = 0.0 and Z = -6.85)
-      const compactTex = this._createFloorDecalTexture({
-        titleAr: titleText,
-        subtitleAr: '',
-        badgeCode: corr.code,
-        accentColor: corr.color,
-        compact: true,
-      });
-
-      const compactMat = new THREE.MeshBasicMaterial({
-        map: compactTex,
-        transparent: true,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
-      });
-
-      [0.0, -6.85].forEach((dz) => {
-        const midDecal = new THREE.Mesh(new THREE.PlaneGeometry(1.96, 0.64), compactMat);
-        midDecal.rotation.x = -Math.PI / 2;
-        midDecal.position.set(corr.walkX, 0.017, dz);
-        targetFloorGroup.add(midDecal);
-      });
-    });
-
-    // Flat portal floor decals for Escalator & Elevator on each floor so isolated F1/F2 views stay clear
-    const vc = STORE_CONFIG.verticalConnectors;
-    [
-      {
-        floor: 'F1',
-        x: 4.7,
-        z: 9.7,
-        titleAr: 'السلم الكهربائي · الدور 2',
-        code: 'F2',
-        color: '#52525B',
-      },
-      {
-        floor: 'F2',
-        x: 4.7,
-        z: 9.0,
-        titleAr: 'السلم الكهربائي · الدور 1',
-        code: 'F1',
-        color: '#52525B',
-      },
-      {
-        floor: 'F1',
-        x: vc.elevator.f1Point.x,
-        z: 9.6,
-        titleAr: 'المصعد الكهربائي',
-        code: 'F2',
-        color: '#52525B',
-      },
-      {
-        floor: 'F2',
-        x: vc.elevator.f2Point.x,
-        z: 9.6,
-        titleAr: 'المصعد الكهربائي',
-        code: 'F1',
-        color: '#52525B',
-      },
-    ].forEach((portal) => {
-      const pTex = this._createFloorDecalTexture({
-        titleAr: portal.titleAr,
-        subtitleAr: '',
-        badgeCode: portal.code,
-        accentColor: portal.color,
-        compact: true,
-      });
-      const pMesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(2.1, 0.66),
+    const makeDecal = (floorId, texture, width, height, x, z) => {
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(width, height),
         new THREE.MeshBasicMaterial({
-          map: pTex,
+          map: texture,
+          toneMapped: false,
           transparent: true,
+          depthWrite: false,
           polygonOffset: true,
-          polygonOffsetFactor: -1,
-          polygonOffsetUnits: -1,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+          side: THREE.DoubleSide,
         })
       );
-      pMesh.rotation.x = -Math.PI / 2;
-      pMesh.position.set(portal.x, 0.017, portal.z);
-      this.floorGroups[portal.floor].add(pMesh);
-    });
-  }
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(x, 0.04, z);
+      this.floorDecalGroups[floorId].add(mesh);
+      return mesh;
+    };
 
+    const aisleDepartments = {
+      A: 'خضار وفاكهة',
+      B: 'مخبوزات',
+      C: 'ألبان وجبنات',
+      D: 'منظفات ومعلبات',
+      E: 'أجهزة منزلية',
+      F: 'أدوات مطبخ',
+      G: 'ملابس ومفروشات',
+      H: 'عبوات عائلية',
+    };
+    Object.values(STORE_CONFIG.corridors).forEach((corr) => {
+      const texture = this._createFloorDecalTexture({
+        titleAr: corr.nameAr,
+        subtitleAr: aisleDepartments[corr.code] || corr.subtitleAr,
+        badgeCode: corr.code + corr.order,
+        accentColor: corr.color,
+      });
+      makeDecal(corr.floor, texture, 4.5, 1.5, corr.walkX, 0);
+    });
+
+    const rearDepartmentNames = {
+      A: 'فرن وحلواني',
+      B: 'اللحوم والدواجن',
+      C: 'الألبان والأجبان',
+      D: 'العناية الشخصية',
+      E: 'مراوح وتكييفات',
+      F: 'السفرة والزجاجيات',
+      G: 'مستلزمات مدرسية',
+      H: 'التخزين المنزلي',
+    };
+    ['F1', 'F2'].forEach((floorId) => {
+      const rearByAisle = new Map();
+      Object.values(BAY_REGISTRY).forEach((bay) => {
+        if (bay.floor !== floorId || bay.z > -8.5 || bay.walkZ == null) return;
+        const row = rearByAisle.get(bay.corridor) || { bays: [], zones: [] };
+        row.bays.push(bay);
+        if (!row.zones.includes(bay.zoneAr)) row.zones.push(bay.zoneAr);
+        rearByAisle.set(bay.corridor, row);
+      });
+
+      rearByAisle.forEach((row, aisle) => {
+        const corridor = STORE_CONFIG.corridors[aisle];
+        if (!corridor || !row.bays.length) return;
+        const x = row.bays.reduce((sum, bay) => sum + bay.x, 0) / row.bays.length;
+        const z = row.bays.reduce((sum, bay) => sum + bay.walkZ, 0) / row.bays.length;
+        const rearTitle = rearDepartmentNames[aisle] || row.zones[0];
+        const texture = this._createFloorDecalTexture({
+          titleAr: rearTitle,
+          subtitleAr: 'قسم خلفي · ممر ' + aisle,
+          badgeCode: aisle + '4',
+          accentColor: corridor.color,
+        });
+        makeDecal(floorId, texture, 4.5, 1.5, x, z);
+      });
+    });
+
+    const vc = STORE_CONFIG.verticalConnectors;
+    [
+      { floor: 'F1', x: 4.7, z: 8.55, titleAr: 'السلم الكهربائي', subtitleAr: 'بين الدورين', code: '↕', color: '#0F766E' },
+      { floor: 'F2', x: 4.7, z: 8.2, titleAr: 'السلم الكهربائي', subtitleAr: 'بين الدورين', code: '↕', color: '#0F766E' },
+      { floor: 'F1', x: vc.elevator.f1Point.x, z: 8.15, titleAr: 'المصعد الكهربائي', subtitleAr: 'بين الدورين', code: '↕', color: '#1D4ED8' },
+      { floor: 'F2', x: vc.elevator.f2Point.x, z: 8.15, titleAr: 'المصعد الكهربائي', subtitleAr: 'بين الدورين', code: '↕', color: '#1D4ED8' },
+    ].forEach((portal) => {
+      const texture = this._createFloorDecalTexture({
+        titleAr: portal.titleAr,
+        subtitleAr: portal.subtitleAr,
+        badgeCode: portal.code,
+        accentColor: portal.color,
+      });
+      makeDecal(portal.floor, texture, 4.0, 1.34, portal.x, portal.z);
+    });
+
+    const startTexture = this._createFloorDecalTexture({
+      titleAr: 'المدخل · البداية',
+      subtitleAr: 'فتح الله ماركت',
+      badgeCode: 'هنا',
+      accentColor: '#10B981',
+    });
+    makeDecal('F1', startTexture, 4.5, 1.5, 11.0, 8.85);
+
+    const cashierTexture = this._createFloorDecalTexture({
+      titleAr: 'الكاشير',
+      subtitleAr: 'نهاية مسار التسوق',
+      badgeCode: 'نهاية',
+      accentColor: CASHIER_ROUTE_COLOR,
+    });
+    makeDecal('F1', cashierTexture, 4.5, 1.5, -4.8, 8.35);
+  }
   loadCustomGLB(url, options = {}) {
     const loader = new GLTFLoader();
     loader.load(
@@ -1987,6 +1911,7 @@ export class StoreScene {
         mesh: orb,
         baseY: pinTopY + 0.14,
         phase: (product.bayNum || 1) * 0.7,
+        baseScale: 1,
       });
     };
 
@@ -2030,6 +1955,8 @@ export class StoreScene {
     this._clearGroup(this.floorRouteGroups.F2);
     this._clearGroup(this.verticalRouteGroup);
     this.activeRouteTextures = [];
+    this.verticalRouteTextures = [];
+    this.routePulseMeshes = [];
     this.lastRouteData = routeData;
 
     const hasF1Segs = routeData?.floorSegments?.F1?.length > 0;
@@ -2054,7 +1981,7 @@ export class StoreScene {
       const totalLen = curve.getLength();
       const tubularSegments = Math.max(36, Math.round(totalLen * 7));
 
-      const glowTubeGeo = new THREE.TubeGeometry(curve, tubularSegments, 0.29, 8, false);
+      const glowTubeGeo = new THREE.TubeGeometry(curve, tubularSegments, 0.43, 8, false);
       glowTubeGeo.scale(1, 0.09, 1);
       const glowMat = new THREE.MeshBasicMaterial({
         color: new THREE.Color(resolvedHex),
@@ -2070,7 +1997,7 @@ export class StoreScene {
       chevronTex.repeat.set(Math.max(3, totalLen * 0.95), 1);
       this.activeRouteTextures.push(chevronTex);
 
-      const coreTubeGeo = new THREE.TubeGeometry(curve, tubularSegments, 0.155, 8, false);
+      const coreTubeGeo = new THREE.TubeGeometry(curve, tubularSegments, 0.225, 8, false);
       coreTubeGeo.scale(1, 0.12, 1);
       const coreMesh = new THREE.Mesh(
         coreTubeGeo,
@@ -2097,24 +2024,24 @@ export class StoreScene {
       const stopColorHex = stop.routeColor || '#EA580C';
 
       const stopDiscTex = this._createSignTexture({
-        width: 128,
-        height: 128,
+        width: 256,
+        height: 256,
         bg: stopColorHex,
         accent: '#FFFFFF',
         titleAr: String(stop.stopNumber),
-        borderRadius: 64,
+        borderRadius: 128,
       });
 
       const disc = new THREE.Mesh(
-        new THREE.CircleGeometry(0.46, 28),
-        new THREE.MeshBasicMaterial({ map: stopDiscTex })
+        new THREE.CircleGeometry(0.86, 44),
+        new THREE.MeshBasicMaterial({ map: stopDiscTex, toneMapped: false })
       );
       disc.rotation.x = -Math.PI / 2;
-      disc.position.set(x, 0.082, z);
+      disc.position.set(x, 0.108, z);
       targetGroup.add(disc);
 
       const outerRing = new THREE.Mesh(
-        new THREE.RingGeometry(0.48, 0.62, 28),
+        new THREE.RingGeometry(0.91, 1.08, 44),
         new THREE.MeshBasicMaterial({
           color: new THREE.Color(stopColorHex),
           side: THREE.DoubleSide,
@@ -2123,8 +2050,9 @@ export class StoreScene {
         })
       );
       outerRing.rotation.x = -Math.PI / 2;
-      outerRing.position.set(x, 0.078, z);
+      outerRing.position.set(x, 0.104, z);
       targetGroup.add(outerRing);
+      this.routePulseMeshes.push({ mesh: outerRing, baseScale: 1, phase: stop.stopNumber * 0.55 });
 
       const rx = stop.rackPosition.x;
       const ry = stop.rackPosition.y;
@@ -2161,13 +2089,54 @@ export class StoreScene {
         });
         const finishDisc = new THREE.Mesh(
           new THREE.CircleGeometry(0.56, 28),
-          new THREE.MeshBasicMaterial({ map: finishTex })
+          new THREE.MeshBasicMaterial({ map: finishTex, toneMapped: false })
         );
         finishDisc.rotation.x = -Math.PI / 2;
         finishDisc.position.set(endPt.x, 0.086, endPt.z);
         this.floorRouteGroups.F1.add(finishDisc);
       }
     }
+
+    // Bright paired transfer badges make the floor change unmistakable in the exploded view.
+    (routeData.verticalTransfers || []).forEach((transfer) => {
+      const fromFloor = transfer.direction === 'up' ? 'F1' : 'F2';
+      const toFloor = transfer.direction === 'up' ? 'F2' : 'F1';
+      [
+        { floor: fromFloor, point: transfer.fromPt, label: `${fromFloor} ← ${toFloor}` },
+        { floor: toFloor, point: transfer.toPt, label: `${fromFloor} → ${toFloor}` },
+      ].forEach(({ floor, point, label }) => {
+        const badgeTexture = this._createSignTexture({
+          width: 320,
+          height: 192,
+          bg: '#047857',
+          accent: '#A7F3D0',
+          titleAr: 'انتقال بين الدورين',
+          subtitleAr: label,
+          badgeText: '↕',
+        });
+        const badge = new THREE.Mesh(
+          new THREE.PlaneGeometry(1.85, 0.78),
+          new THREE.MeshBasicMaterial({ map: badgeTexture, toneMapped: false, transparent: true, depthWrite: false })
+        );
+        badge.rotation.x = -Math.PI / 2;
+        badge.position.set(point.x, 0.14, point.z);
+        this.floorRouteGroups[floor].add(badge);
+        const halo = new THREE.Mesh(
+          new THREE.RingGeometry(0.58, 0.72, 36),
+          new THREE.MeshBasicMaterial({
+            color: '#34D399',
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.72,
+            depthWrite: false,
+          })
+        );
+        halo.rotation.x = -Math.PI / 2;
+        halo.position.set(point.x, 0.125, point.z);
+        this.floorRouteGroups[floor].add(halo);
+        this.routePulseMeshes.push({ mesh: halo, baseScale: 1, phase: floor === 'F1' ? 0 : 1.2 });
+      });
+    });
 
     // 4. Build 3D Vertical Escalator / Elevator Route Connector Tubes (visible only in 'BOTH' view)
     this._rebuildVerticalRouteTubes(this.currentF2Y);
@@ -2178,6 +2147,10 @@ export class StoreScene {
   }
 
   _rebuildVerticalRouteTubes(f2Y) {
+    this.activeRouteTextures = this.activeRouteTextures.filter(
+      (texture) => !this.verticalRouteTextures.includes(texture)
+    );
+    this.verticalRouteTextures = [];
     this._clearGroup(this.verticalRouteGroup);
     if (!this.routeActive || !this.lastRouteData?.verticalTransfers?.length) return;
 
@@ -2198,6 +2171,7 @@ export class StoreScene {
       const chevronTex = this._createAnimatedChevronTexture(tubeColor);
       chevronTex.repeat.set(Math.max(5, curve.getLength() * 0.9), 1);
       this.activeRouteTextures.push(chevronTex);
+      this.verticalRouteTextures.push(chevronTex);
 
       const tube = new THREE.Mesh(
         new THREE.TubeGeometry(curve, 36, 0.13, 8, false),
@@ -2212,6 +2186,7 @@ export class StoreScene {
     this._clearGroup(this.floorRouteGroups.F2);
     this._clearGroup(this.verticalRouteGroup);
     this.activeRouteTextures = [];
+    this.verticalRouteTextures = [];
     this.routeActive = false;
     this.lastRouteData = null;
     this.lastRouteStops = [];
@@ -2221,31 +2196,34 @@ export class StoreScene {
 
   _createAnimatedChevronTexture(baseColorHex = '#16A34A') {
     const canvas = document.createElement('canvas');
-    canvas.width = 128;
-    canvas.height = 64;
+    canvas.width = 384;
+    canvas.height = 128;
     const ctx = canvas.getContext('2d');
 
     const baseCol = new THREE.Color(baseColorHex);
     const arrowCol = baseCol.clone().lerp(new THREE.Color('#FFFFFF'), 0.72);
 
     ctx.fillStyle = `#${baseCol.getHexString()}`;
-    ctx.fillRect(0, 0, 128, 64);
-
+    ctx.fillRect(0, 0, 384, 128);
     ctx.fillStyle = `#${arrowCol.getHexString()}`;
-    ctx.beginPath();
-    ctx.moveTo(22, 9);
-    ctx.lineTo(56, 9);
-    ctx.lineTo(94, 32);
-    ctx.lineTo(56, 55);
-    ctx.lineTo(22, 55);
-    ctx.lineTo(56, 32);
-    ctx.closePath();
-    ctx.fill();
+    [0, 1, 2].forEach((index) => {
+      const x = index * 126;
+      ctx.beginPath();
+      ctx.moveTo(x + 14, 18);
+      ctx.lineTo(x + 72, 18);
+      ctx.lineTo(x + 112, 64);
+      ctx.lineTo(x + 72, 110);
+      ctx.lineTo(x + 14, 110);
+      ctx.lineTo(x + 55, 64);
+      ctx.closePath();
+      ctx.fill();
+    });
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
     return tex;
   }
 
@@ -2268,37 +2246,6 @@ export class StoreScene {
       this.projectedLabels.push({ el, floorId, localPos: localVec });
     };
 
-    // 1. Entrance Landmark on F1
-    addLabel(
-      'F1',
-      new THREE.Vector3(11.0, 2.0, 10.2),
-      `<span class="lbl-dot dot-green"></span><span>البداية · المدخل</span>`,
-      'lbl-landmark'
-    );
-
-    // 1b. Cashier Finish Landmark in Reserved Blue (#2563EB) when Cashier is highlighted or included in route
-    if (this.cashierHighlighted || (this.routeActive && this.lastRouteData?.includeCheckout)) {
-      addLabel(
-        'F1',
-        new THREE.Vector3(-4.8, 2.35, 9.6),
-        `<span class="lbl-dot dot-cashier-blue"></span><span>منطقة الكاشير والمحاسبة</span>`,
-        'lbl-landmark lbl-checkout-end'
-      );
-    }
-
-    // 1c. Escalator Vertical Transfer Pill when route uses F2
-    if (this.routeActive && this.lastRouteData?.verticalTransfers?.length) {
-      const upTr = this.lastRouteData.verticalTransfers.find((t) => t.direction === 'up');
-      if (upTr) {
-        addLabel(
-          'F1',
-          new THREE.Vector3(upTr.visualFromXZ.x, 2.4, upTr.visualFromXZ.z),
-          `<span>${upTr.shortAr} إلى الدور 2</span>`,
-          'lbl-landmark lbl-transfer-pill'
-        );
-      }
-    }
-
     // 2. Focused Product Tooltip (quiet architectural tag, no emoji clutter)
     if (this.focusedProduct) {
       const fp = this.focusedProduct;
@@ -2320,65 +2267,6 @@ export class StoreScene {
       );
     }
 
-    // 3. Hovered Bay & Exact Shelf Level Tooltip
-    if (
-      this.hoveredBayCode &&
-      (!this.focusedProduct || this.focusedProduct.bayCode !== this.hoveredBayCode)
-    ) {
-      const bayInfo = BAY_REGISTRY[this.hoveredBayCode];
-      if (bayInfo) {
-        const shelfHint = this.hoveredShelfLevel ? ` · رف ${this.hoveredShelfLevel}` : '';
-        addLabel(
-          bayInfo.floor,
-          new THREE.Vector3(bayInfo.x, 2.65, bayInfo.z),
-          `<div class="lbl-hover-pill">
-            <strong><bdi>${bayInfo.labelAr}${shelfHint}</bdi></strong>
-            <span>${bayInfo.zoneAr}</span>
-          </div>`,
-          'lbl-hover'
-        );
-      }
-    }
-
-    // 4. Route Stop Badges OR Selected Shelf Pins (colored by department non-blue color)
-    if (this.routeActive && this.lastRouteStops?.length) {
-      this.lastRouteStops.forEach((stop) => {
-        if (this.focusedProduct && this.focusedProduct.bayCode === stop.bayCode) return;
-        const firstItem = stop.items[0]?.product;
-        const extraCount = stop.items.length > 1 ? ` +${stop.items.length - 1}` : '';
-        const shelfTag = firstItem ? ` · رف ${firstItem.shelfLevel}` : '';
-        const stopCol = stop.routeColor || firstItem?.categoryColor || '#EA580C';
-        addLabel(
-          stop.floor,
-          new THREE.Vector3(stop.rackPosition.x, 2.75, stop.rackPosition.z),
-          `<div class="lbl-stop-badge" style="--stop-color:${stopCol}">
-            <span class="stop-num">${stop.stopNumber}</span>
-            <span class="stop-txt"><bdi>${stop.bayCode}</bdi>${shelfTag}${extraCount}</span>
-          </div>`,
-          'lbl-stop'
-        );
-      });
-    } else {
-      const seenBays = new Set();
-      for (const entry of this.selectedCartMap.values()) {
-        const p = entry.product;
-        if (seenBays.has(p.bayCode)) continue;
-        if (this.focusedProduct && this.focusedProduct.bayCode === p.bayCode) continue;
-        seenBays.add(p.bayCode);
-        const lp = p.localCoordinates || p.coordinates;
-        const pinCol = entry.routeColor || p.categoryColor || '#EA580C';
-
-        addLabel(
-          p.floor,
-          new THREE.Vector3(lp.x, Math.max(2.6, lp.y + 1.05), lp.z),
-          `<div class="lbl-cart-pin" style="--pin-color:${pinCol}">
-            <i class="pin-swatch"></i>
-            <strong><bdi>${p.bayCode}</bdi> · رف ${p.shelfLevel}</strong>
-          </div>`,
-          'lbl-cart'
-        );
-      }
-    }
   }
 
   _updateProjectedLabels() {
@@ -2602,8 +2490,12 @@ export class StoreScene {
       if (child.geometry) child.geometry.dispose();
       if (child.material) {
         if (Array.isArray(child.material)) {
-          child.material.forEach((mat) => mat.dispose());
+          child.material.forEach((mat) => {
+            mat.map?.dispose();
+            mat.dispose();
+          });
         } else if (!Object.values(this.themeMaterials).includes(child.material)) {
+          child.material.map?.dispose();
           child.material.dispose();
         }
       }
@@ -2621,6 +2513,7 @@ export class StoreScene {
       this.currentF2Y += (this.targetF2Y - this.currentF2Y) * 0.14;
       if (Math.abs(this.currentF2Y - this.targetF2Y) <= 0.01) {
         this.currentF2Y = this.targetF2Y;
+        if (!this.renderer.shadowMap.autoUpdate) this.renderer.shadowMap.needsUpdate = true;
       }
       this.floorGroups.F2.position.y = this.currentF2Y;
       this._rebuildVerticalConnectors(this.currentF2Y);
@@ -2682,11 +2575,17 @@ export class StoreScene {
       this.elevatorCabinMesh.position.y = 1.15 + cabinFloorProgress * this.currentF2Y;
     }
 
-    // 5. Keep 3D shelf pins steady and calm
+    // 5. Gentle premium motion on selected shelf pins and route-medallion halos.
     if (this.animatedPins) {
       for (const p of this.animatedPins) {
-        p.mesh.position.y = p.baseY;
+        p.mesh.position.y = p.baseY + Math.sin(elapsed * 1.7 + p.phase) * 0.075;
+        p.mesh.scale.setScalar((p.baseScale || 1) * (1 + Math.sin(elapsed * 2.1 + p.phase) * 0.06));
       }
+    }
+    for (const pulse of this.routePulseMeshes) {
+      const wave = (Math.sin(elapsed * 2.25 + pulse.phase) + 1) / 2;
+      pulse.mesh.scale.setScalar((pulse.baseScale || 1) * (1 + wave * 0.09));
+      if (pulse.mesh.material) pulse.mesh.material.opacity = 0.54 + wave * 0.32;
     }
 
     // 6. Scroll directional wayfinding chevrons forward along all floor & escalator route tubes
