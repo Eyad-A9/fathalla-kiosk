@@ -195,14 +195,11 @@ export class StoreScene {
       antialias: true,
       powerPreference: 'high-performance',
     });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
     this.renderer.setSize(width, height);
-    // Keep the kiosk responsive on integrated GPUs while retaining crisp 1.5x output.
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    // The store architecture is static; avoid re-rendering the large shadow map every frame.
-    this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.shadowMap.needsUpdate = true;
+    this.renderer.shadowMap.autoUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
     this.container.appendChild(this.renderer.domElement);
@@ -300,15 +297,15 @@ export class StoreScene {
     this.lights.sun = new THREE.DirectionalLight(0xfffdf8, 1.45);
     this.lights.sun.position.set(16, 34, 18);
     this.lights.sun.castShadow = true;
-    this.lights.sun.shadow.mapSize.width = 2048;
-    this.lights.sun.shadow.mapSize.height = 2048;
+    this.lights.sun.shadow.mapSize.width = 4096;
+    this.lights.sun.shadow.mapSize.height = 4096;
     this.lights.sun.shadow.camera.near = 4;
     this.lights.sun.shadow.camera.far = 85;
     this.lights.sun.shadow.camera.left = -23;
     this.lights.sun.shadow.camera.right = 23;
     this.lights.sun.shadow.camera.top = 22;
     this.lights.sun.shadow.camera.bottom = -20;
-    this.lights.sun.shadow.bias = -0.0005;
+    this.lights.sun.shadow.bias = -0.0004;
     this.scene.add(this.lights.sun);
 
     this.lights.coolFill = new THREE.DirectionalLight(0xe0f2fe, 0.55);
@@ -341,18 +338,18 @@ export class StoreScene {
     this.scene.fog.color.setHex(bgHex);
     this.renderer.toneMappingExposure = isDark ? 1.18 : 1.06;
 
-    // Update Lights
+    // Update Lights (Light Mode restored to crisp f3a05c7 facet-contrast intensities; Dark Mode untouched)
     this.lights.hemi.color.setHex(isDark ? 0x93c5fd : 0xffffff);
     this.lights.hemi.groundColor.setHex(isDark ? 0x0f172a : 0xdbe3ec);
-    this.lights.hemi.intensity = isDark ? 0.76 : 1.42;
+    this.lights.hemi.intensity = isDark ? 0.76 : 1.25;
 
     this.lights.sun.color.setHex(isDark ? 0xe2e8f0 : 0xfffdf8);
-    this.lights.sun.intensity = isDark ? 0.98 : 1.62;
+    this.lights.sun.intensity = isDark ? 0.98 : 1.45;
     this.lights.coolFill.color.setHex(0xe0f2fe);
-    this.lights.coolFill.intensity = isDark ? 0.48 : 0.72;
-    this.lights.bakeryWarm.intensity = isDark ? 1.38 : 1.12;
-    this.lights.dairyCool.intensity = isDark ? 1.45 : 1.15;
-    this.lights.f2Showroom.intensity = isDark ? 1.32 : 1.1;
+    this.lights.coolFill.intensity = isDark ? 0.48 : 0.55;
+    this.lights.bakeryWarm.intensity = isDark ? 1.38 : 0.85;
+    this.lights.dairyCool.intensity = isDark ? 1.45 : 0.95;
+    this.lights.f2Showroom.intensity = isDark ? 1.32 : 0.9;
 
     // Update Surface & Rack Materials
     const m = this.themeMaterials;
@@ -475,16 +472,21 @@ export class StoreScene {
    */
   _createEntranceArchSignTexture() {
     const canvas = document.createElement('canvas');
-    canvas.width = 1024;
-    canvas.height = 256;
+    canvas.width = 2048;
+    canvas.height = 512;
     const ctx = canvas.getContext('2d');
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
     tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
 
     let logoImg = null;
     const draw = () => {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.scale(2, 2);
 
       // Crisp dark emerald retail fascia with thin bright accent trim
       ctx.fillStyle = '#064E3B';
@@ -543,6 +545,7 @@ export class StoreScene {
       ctx.fillStyle = '#A7F3D0';
       ctx.font = '700 44px "IBM Plex Mono", "Cairo", sans-serif';
       ctx.fillText('ENTRANCE', textCenterX, 194);
+      ctx.restore();
 
       tex.needsUpdate = true;
     };
@@ -685,6 +688,7 @@ export class StoreScene {
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(14, 11);
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
     return tex;
   }
 
@@ -1589,15 +1593,14 @@ export class StoreScene {
       bayGroup.add(codeStem);
 
       const codePlate = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.66, 0.27),
+        new THREE.PlaneGeometry(0.7, 0.3),
         new THREE.MeshBasicMaterial({
           map: codeTex,
-          transparent: true,
+          alphaTest: 0.5,
           side: THREE.DoubleSide,
-          toneMapped: false,
         })
       );
-      codePlate.position.set(0, signY, 0.12);
+      codePlate.position.set(0, signY, 0.14);
       bayGroup.add(codePlate);
 
       // Subtle floor pad right in front of the active bay
@@ -1693,54 +1696,52 @@ export class StoreScene {
   }
 
   /**
-   * Compact, neat shelf/rack code signplate texture mounted above each bay (e.g. "A01", "E07").
+   * High-DPI Power-of-Two (512x256) shelf/rack code signplate texture mounted above each bay (e.g. "A01", "E07"),
+   * matching the razor-sharp contrast of the original signplate with full hardware anisotropic mipmapping.
    */
   _createRackCodeTexture(bayCode, accentColor = '#EA580C') {
     const canvas = document.createElement('canvas');
-    canvas.width = 200;
-    canvas.height = 82;
+    canvas.width = 512;
+    canvas.height = 256;
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    // Sleek dark charcoal mini tag with crisp top department accent strip
-    ctx.fillStyle = '#18181B';
+    ctx.fillStyle = '#0F172A';
     ctx.beginPath();
-    ctx.roundRect(4, 4, 192, 74, 12);
+    ctx.roundRect(10, 10, 492, 236, 36);
     ctx.fill();
-
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.roundRect(5, 5, 190, 72, 11);
-    ctx.stroke();
 
     ctx.fillStyle = accentColor;
     ctx.beginPath();
-    ctx.roundRect(4, 4, 192, 11, [12, 12, 0, 0]);
+    ctx.roundRect(10, 10, 492, 44, [36, 36, 0, 0]);
     ctx.fill();
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '700 42px "IBM Plex Mono", "Cairo", monospace';
+    ctx.font = '800 124px "Cairo", "IBM Plex Sans", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(bayCode, 100, 47);
+    ctx.fillText(bayCode, 256, 148);
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
     return tex;
   }
 
   /**
-   * Builds crisp, borderless floor-painted retail stencil typography directly onto the floor surface
-   * (zero dark plate, zero outer border frame) with theme-aware contrast and a thin architectural guide bar.
+   * Builds crisp, high-DPI Power-of-Two (2048x1024) borderless floor-painted retail stencil typography
+   * directly onto the floor surface so hardware trilinear + 16x anisotropic mipmaps stay razor-sharp at oblique angles.
    */
   _createFloorDecalTexture({ titleAr, badgeCode = '', accentColor = '#EA580C', tintTitle = false }) {
     const canvas = document.createElement('canvas');
-    canvas.width = 1024;
-    canvas.height = 460;
+    canvas.width = 2048;
+    canvas.height = 1024;
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.save();
+    ctx.scale(2, 2.226);
 
     const isDark = this.theme === 'dark';
     const resolvedAccent = isDark
@@ -1794,11 +1795,14 @@ export class StoreScene {
       ctx.fill();
       ctx.globalAlpha = 1;
     }
+    ctx.restore();
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
     tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
     return tex;
   }
@@ -2153,10 +2157,12 @@ export class StoreScene {
    */
   _createWaypointNumberTexture(label, bgHex = '#EA580C', isCashier = false) {
     const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 256;
+    canvas.width = 512;
+    canvas.height = 512;
     const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, 256, 256);
+    ctx.clearRect(0, 0, 512, 512);
+    ctx.save();
+    ctx.scale(2, 2);
 
     ctx.beginPath();
     ctx.arc(128, 128, 114, 0, Math.PI * 2);
@@ -2178,10 +2184,13 @@ export class StoreScene {
       ctx.font = '700 116px "IBM Plex Mono", "Cairo", sans-serif';
       ctx.fillText(label, 128, 132);
     }
+    ctx.restore();
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
     return tex;
   }
 
@@ -2911,7 +2920,7 @@ export class StoreScene {
       }
 
       item.el.style.display = 'block';
-      item.el.style.transform = `translate(-50%, -100%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+      item.el.style.transform = `translate(-50%, -100%) translate(${Math.round(x)}px, ${Math.round(y)}px)`;
     }
   }
 
@@ -3043,6 +3052,7 @@ export class StoreScene {
       this.camera.aspect = aspect;
       this.camera.fov = this._computeResponsiveFov(aspect);
       this.camera.updateProjectionMatrix();
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
       this.renderer.setSize(w, h);
     };
     window.addEventListener('resize', this._onResize);
