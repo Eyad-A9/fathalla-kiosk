@@ -117,6 +117,8 @@ class FathallaKioskApp {
     this.elBtnShowEasyRoute = document.getElementById('btnShowEasyRoute');
     this.elPrimaryRouteBtnLabel = document.getElementById('primaryRouteBtnLabel');
     this.elBtnQuickSnapshotFromTray = document.getElementById('btnQuickSnapshotFromTray');
+    this.elBtnClearAllRoutes = document.getElementById('btnClearAllRoutes');
+    this.elBtnClearAllRoutesInView = document.getElementById('btnClearAllRoutesInView');
     this.elDrawerLayer = document.getElementById('selectionDrawerLayer');
     this.elDrawerTitle = document.getElementById('drawerTitle');
     this.elDrawerSubtitle = document.getElementById('drawerSubtitle');
@@ -265,6 +267,14 @@ class FathallaKioskApp {
       this.showOrderedWayfindingRoute({ openSnapshotModal: true });
     });
 
+    this.elBtnClearAllRoutes?.addEventListener('click', () => {
+      this.clearAllRoutes();
+    });
+
+    this.elBtnClearAllRoutesInView?.addEventListener('click', () => {
+      this.clearAllRoutes();
+    });
+
     // 7. Route View Actions
     this.elBtnEditSelection.addEventListener('click', () => {
       this.switchViewMode('select');
@@ -371,6 +381,7 @@ class FathallaKioskApp {
 
       this._setActivePresetButton('checkout');
       this._syncCashierButtonState();
+      this._syncClearRoutesButtonState();
       this.renderCorridorLegend();
       this._updateMapRouteBanner();
       if (this.viewMode === 'route') {
@@ -393,6 +404,58 @@ class FathallaKioskApp {
     if (!this.elBtnTopCashier) return;
     const isRouteCashierOn = this.appMode === 'route' && this.routeModeCashierActive;
     this.elBtnTopCashier.classList.toggle('is-cashier-route-active', isRouteCashierOn);
+  }
+
+  _syncClearRoutesButtonState() {
+    const hasActiveRoutesOrItems =
+      this.selectedItems.size > 0 ||
+      Boolean(this.activeRouteData) ||
+      this.routeModeCashierActive;
+    if (this.elBtnClearAllRoutes) {
+      this.elBtnClearAllRoutes.disabled = !hasActiveRoutesOrItems;
+    }
+    if (this.elBtnClearAllRoutesInView) {
+      this.elBtnClearAllRoutesInView.disabled = !hasActiveRoutesOrItems;
+    }
+  }
+
+  /**
+   * Clears all selected route items, removes all drawn 3D routes/markers,
+   * resets active department legend badges, and returns the map to a clean no-route state.
+   */
+  clearAllRoutes() {
+    const hadAnything =
+      this.selectedItems.size > 0 ||
+      Boolean(this.activeRouteData) ||
+      this.routeModeCashierActive;
+    if (!hadAnything) return;
+
+    this.selectedItems.clear();
+    this.routeModeCashierActive = false;
+    this.activeRouteData = null;
+    this.activeStepId = null;
+    this.hideBayInspector();
+    this.closeSelectionDrawer();
+
+    this.storeScene.focusedProduct = null;
+    this.storeScene.setCashierHighlight(false);
+    this.storeScene.clearWayfindingRoute();
+    this.storeScene.updateSelectedItems([]);
+
+    if (this.elMapRouteBanner) this.elMapRouteBanner.hidden = true;
+    this._setActivePresetButton('reset');
+
+    if (this.viewMode === 'route') {
+      this.switchViewMode('select');
+    }
+
+    this._syncCashierButtonState();
+    this._syncClearRoutesButtonState();
+    this.renderCatalogList();
+    this.renderSelectionDrawer();
+    this._updateTabCounts(0, 0, 0);
+    this.renderCorridorLegend();
+    this.showToast('تم مسح جميع المسارات', 'trash');
   }
 
   // ==================== THEME & DUAL MODE MANAGEMENT ====================
@@ -529,9 +592,9 @@ class FathallaKioskApp {
     }, 260);
   }
 
-  showToast(message) {
+  showToast(message, iconName = 'check') {
     if (!this.elAppToast) return;
-    this.elAppToast.textContent = message;
+    this.elAppToast.innerHTML = `${uiIcon(iconName, 16)}<span>${message}</span>`;
     this.elAppToast.classList.add('is-visible');
     window.clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => this.elAppToast.classList.remove('is-visible'), 1900);
@@ -542,7 +605,7 @@ class FathallaKioskApp {
     if (!product) return;
     this.selectedItems.set(productId, Math.min(99, (this.selectedItems.get(productId) || 0) + 1));
     this._afterSelectionMutated();
-    this.showToast('تمت الإضافة للمسار ✓');
+    this.showToast('تمت الإضافة إلى القائمة', 'check');
   }
 
   _syncFloorViewButtons(activeFloorView) {
@@ -701,6 +764,7 @@ class FathallaKioskApp {
       this.storeScene.updateSelectedItems([]);
       this.elMapRouteBanner.hidden = true;
       this._syncCashierButtonState();
+      this._syncClearRoutesButtonState();
       this.renderCorridorLegend();
       return;
     }
@@ -724,6 +788,7 @@ class FathallaKioskApp {
     }
 
     this._syncCashierButtonState();
+    this._syncClearRoutesButtonState();
     this.renderCorridorLegend();
   }
 
@@ -793,7 +858,10 @@ class FathallaKioskApp {
     const chainText = deptNames ? `المدخل ← ${deptNames}${cashierPart}` : `المدخل ← ${cashierPart}`;
 
     this.elMapRouteBanner.innerHTML = `
-      <span class="route-summary-label"><strong>مسارك جاهز ✨</strong><bdi>${chainText}</bdi></span>
+      <span class="route-summary-label">
+        <span class="route-summary-title">${uiIcon('route', 15)}<strong>مسار التسوق</strong></span>
+        <bdi>${chainText}</bdi>
+      </span>
       <span class="route-summary-metrics"><b>${formatNumber(r.stops.length)} محطات</b><i></i><b>${formatNumber(r.totalDistanceMeters)} م</b><i></i><b>${formatNumber(r.estimatedMinutes)} د مشي</b></span>
     `;
     this.elMapRouteBanner.hidden = false;
@@ -1162,16 +1230,20 @@ class FathallaKioskApp {
       items = PRODUCT_CATALOG.filter((product) => product.isBestSeller)
         .sort((a, b) => a.salesRank - b.salesRank)
         .slice(0, 12);
-      intro = '<div class="discovery-heading compact-discovery-heading"><span class="discovery-heading-icon">🔥</span><div><h2>الأكثر طلباً في فتح الله</h2><p>اختيارات محبوبة من الدورين</p></div></div>';
+      intro = '<div class="discovery-heading compact-discovery-heading"><span class="discovery-heading-icon">' +
+        uiIcon('star', 19) +
+        '</span><div><h2>الأكثر مبيعاً</h2><p>المنتجات الأعلى طلباً في الدورين</p></div></div>';
     } else if (this.activeTab === 'deals') {
       items = PRODUCT_CATALOG.filter((product) => product.discountPercent > 0).slice(0, 12);
-      intro = '<section class="deals-hero compact-deals-hero"><div><small>كل يوم فرصة حلوة</small><h2>عروض فتح الله اليومية</h2></div><span>وفر أكتر ✨</span></section>';
+      intro = '<section class="deals-hero compact-deals-hero"><div><small>تخفيضات الفرع اليومية</small><h2>عروض فتح الله</h2></div><span class="deals-hero-badge">' +
+        uiIcon('tag', 14) +
+        '<span>خصم حتى 25%</span></span></section>';
     }
 
     if (!items.length) {
       this.elCatalogList.innerHTML = '<div class="market-empty-state"><span class="empty-illustration" aria-hidden="true">' +
-        uiIcon('search', 34) +
-        '</span><strong>ملقيناش المنتج ده.. نجرب بحث تاني؟</strong><p>جرّب: لبن، أرز، شاي، خلاط، قلاية أو فوط</p><button type="button" class="empty-action" data-reset-search>عرض كل المنتجات</button></div>';
+        uiIcon('search', 30) +
+        '</span><strong>لا توجد منتجات مطابقة</strong><p>جرّب البحث باسم آخر مثل: لبن، أرز، شاي، خلاط، أو فوط</p><button type="button" class="empty-action" data-reset-search>عرض كل المنتجات</button></div>';
       this.elCatalogList.querySelector('[data-reset-search]')?.addEventListener('click', () => {
         this.searchQuery = '';
         this.elSearchInput.value = '';
@@ -1192,7 +1264,7 @@ class FathallaKioskApp {
     const selected = this.selectedItems.has(product.id);
     let cornerBadge = '';
     if (variant === 'bestsellers') {
-      cornerBadge = '<span class="product-ribbon best-ribbon">🔥 #' + formatNumber(product.salesRank) + '</span>';
+      cornerBadge = '<span class="product-ribbon best-ribbon">#' + formatNumber(product.salesRank) + '</span>';
     } else if (product.discountPercent) {
       cornerBadge = '<span class="product-ribbon deal-ribbon">خصم ' +
         formatNumber(product.discountPercent) + '%</span>';
@@ -1346,11 +1418,11 @@ class FathallaKioskApp {
     );
     const orderedEntries = entries;
 
-    this.elDrawerTitle.textContent = 'سلة التسوق (' + formatNumber(totalPieces) + ' منتجات)';
-    this.elDrawerSubtitle.textContent = 'راجع اختياراتك قبل ما نرسم المسار';
-    this.elDrawerSummary.innerHTML = '<div class="drawer-total-copy"><span>الإجمالي المتوقع</span><strong>' + formatNumber(totalEGP) +
+    this.elDrawerTitle.textContent = 'سلة التسوق (' + formatNumber(totalPieces) + ')';
+    this.elDrawerSubtitle.textContent = 'راجع المنتجات المختارة قبل عرض المسار';
+    this.elDrawerSummary.innerHTML = '<div class="drawer-total-copy"><span>الإجمالي التقديري</span><strong>' + formatNumber(totalEGP) +
         ' ج.م</strong></div>' + (totalSavings > 0
-          ? '<span class="drawer-savings-pill">🎉 وفّرت ' + formatNumber(totalSavings) + ' ج.م</span>' : '');
+          ? '<span class="drawer-savings-pill">' + uiIcon('tag', 14) + '<span>وفّرت ' + formatNumber(totalSavings) + ' ج.م</span></span>' : '');
     this.elBtnDrawerClearAll.hidden = entries.length === 0;
     this.elBtnDrawerShowRoute.disabled = entries.length === 0;
     this.elBtnShowEasyRoute.disabled = entries.length === 0;
@@ -1358,7 +1430,9 @@ class FathallaKioskApp {
     this.elDrawerRouteLabel.textContent = 'عرض المسار وتأكيد القائمة';
 
     if (!orderedEntries.length) {
-      this.elDrawerItems.innerHTML = '<div class="drawer-empty-state"><span>🛒</span><strong>القائمة لسه فاضية</strong><p>اختار منتجاتك من الكروت علشان نكمل مع بعض.</p></div>';
+      this.elDrawerItems.innerHTML = '<div class="drawer-empty-state"><span class="drawer-empty-icon">' +
+        uiIcon('cart', 30) +
+        '</span><strong>السلة فارغة</strong><p>أضف المنتجات من القائمة لعرض المسار داخل الفرع</p></div>';
       return;
     }
     this.elDrawerItems.innerHTML = orderedEntries.map((entry) => {
