@@ -117,11 +117,32 @@
           </div>
 
           <div class="filters-section" data-catalog-chrome>
-            <nav
-              id="categoryChipsBar"
-              class="category-chips-strip"
-              aria-label="الأقسام"
-            ></nav>
+            <div class="category-nav-row">
+              <button
+                type="button"
+                id="btnCatScrollRight"
+                class="btn-cat-scroll is-disabled"
+                title="التمرير لليمين"
+                aria-label="تمرير الأقسام لليمين"
+                disabled
+              >
+                <span dir="ltr" aria-hidden="true">›</span>
+              </button>
+              <nav
+                id="categoryChipsBar"
+                class="category-chips-strip"
+                aria-label="الأقسام"
+              ></nav>
+              <button
+                type="button"
+                id="btnCatScrollLeft"
+                class="btn-cat-scroll"
+                title="التمرير لليسار"
+                aria-label="تمرير الأقسام لليسار"
+              >
+                <span dir="ltr" aria-hidden="true">‹</span>
+              </button>
+            </div>
           </div>
 
           <!-- Product Directory List -->
@@ -261,6 +282,17 @@
               </button>
               <button type="button" class="btn-cam-preset is-active" data-cam-preset="reset">
                 ضبط
+              </button>
+              <button
+                type="button"
+                id="btnFullscreenToggle"
+                class="btn-cam-preset btn-fullscreen-hud"
+                title="ملء الشاشة"
+                aria-label="ملء الشاشة"
+                aria-pressed="false"
+              >
+                <svg id="iconFullscreenExpand" class="ui-svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+                <svg id="iconFullscreenExit" class="ui-svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M4 14h4a2 2 0 0 1 2 2v4"/><path d="M20 14h-4a2 2 0 0 0-2 2v4"/><path d="M4 10h4a2 2 0 0 0 2-2V4"/><path d="M20 10h-4a2 2 0 0 1-2-2V4"/></svg>
               </button>
             </div>
           </div>

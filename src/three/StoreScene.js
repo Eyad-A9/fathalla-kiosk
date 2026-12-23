@@ -172,10 +172,75 @@ export class StoreScene {
 
   _computeResponsiveFov(aspect) {
     const baseFov = 42;
-    const minHorizTan = Math.tan(THREE.MathUtils.degToRad(baseFov / 2)) * 1.04;
-    if (aspect >= 1.04) return baseFov;
+    const minAspect = 1.24;
+    const minHorizTan = Math.tan(THREE.MathUtils.degToRad(baseFov / 2)) * minAspect;
+    if (aspect >= minAspect) return baseFov;
     const adapted = THREE.MathUtils.radToDeg(2 * Math.atan(minHorizTan / Math.max(0.48, aspect)));
     return Math.min(66, adapted);
+  }
+
+  _createAtmosphericBackgroundTexture(isDark = false) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1024;
+    canvas.height = 1024;
+    const ctx = canvas.getContext('2d');
+
+    const grad = ctx.createRadialGradient(512, 468, 56, 512, 512, 740);
+    if (isDark) {
+      // Smooth architectural midnight-navy studio glow instead of a harsh flat pitch-black void
+      grad.addColorStop(0.0, '#172540');
+      grad.addColorStop(0.48, '#0E172A');
+      grad.addColorStop(1.0, '#070C17');
+    } else {
+      // Smooth architectural daylight studio horizon matching Light Mode (#EEF3F8)
+      grad.addColorStop(0.0, '#FAFBFD');
+      grad.addColorStop(0.52, '#EEF3F8');
+      grad.addColorStop(1.0, '#E1E9F2');
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 1024, 1024);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  _createGroundPlinthShadowTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, 512, 512);
+
+    const grad = ctx.createRadialGradient(256, 256, 90, 256, 256, 254);
+    grad.addColorStop(0.0, 'rgba(15, 23, 42, 0.34)');
+    grad.addColorStop(0.66, 'rgba(15, 23, 42, 0.16)');
+    grad.addColorStop(1.0, 'rgba(15, 23, 42, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 512);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  _createSpotlightPoolTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, 256, 256);
+
+    const grad = ctx.createRadialGradient(128, 128, 8, 128, 128, 124);
+    grad.addColorStop(0.0, 'rgba(255, 248, 220, 0.95)');
+    grad.addColorStop(0.45, 'rgba(254, 240, 180, 0.42)');
+    grad.addColorStop(1.0, 'rgba(254, 240, 180, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
   }
 
   _initEngine() {
@@ -184,8 +249,10 @@ export class StoreScene {
     const aspect = width / height;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xeef3f8);
-    this.scene.fog = new THREE.Fog(0xeef3f8, 105, 185);
+    this.bgTexLight = this._createAtmosphericBackgroundTexture(false);
+    this.bgTexDark = this._createAtmosphericBackgroundTexture(true);
+    this.scene.background = this.bgTexLight;
+    this.scene.fog = new THREE.Fog(0xeef3f8, 115, 195);
 
     this.camera = new THREE.PerspectiveCamera(this._computeResponsiveFov(aspect), aspect, 0.25, 240);
     const initPreset = STORE_CONFIG.cameraPresets.overview;
@@ -225,18 +292,31 @@ export class StoreScene {
   _initSharedMaterials() {
     this.floorTexLight = this._createTiledFloorTexture(false);
     this.floorTexDark = this._createTiledFloorTexture(true);
+    this.floorRoughnessTex = this._createFloorRoughnessTexture();
+    this.plinthShadowTex = this._createGroundPlinthShadowTexture();
+    this.spotPoolTex = this._createSpotlightPoolTexture();
 
     this.themeMaterials = {
-      podium: new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.82 }),
+      podium: new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.78, metalness: 0.04 }),
+      apronOuter: new THREE.MeshStandardMaterial({ color: 0xdbe3ec, roughness: 0.84, metalness: 0.03 }),
+      apronTrim: new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.42, metalness: 0.32 }),
+      plinthShadow: new THREE.MeshBasicMaterial({
+        map: this.plinthShadowTex,
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+      }),
       floorF1: new THREE.MeshStandardMaterial({
         map: this.floorTexLight,
-        roughness: 0.55,
-        metalness: 0.04,
+        roughnessMap: this.floorRoughnessTex,
+        roughness: 0.58,
+        metalness: 0.06,
       }),
       floorF2: new THREE.MeshStandardMaterial({
         map: this.floorTexLight,
-        roughness: 0.52,
-        metalness: 0.06,
+        roughnessMap: this.floorRoughnessTex,
+        roughness: 0.55,
+        metalness: 0.07,
         transparent: false,
         opacity: 1.0,
       }),
@@ -246,12 +326,60 @@ export class StoreScene {
         transparent: true,
         opacity: 1.0,
       }),
-      wall: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.75 }),
+      wall: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72 }),
       wallF2: new THREE.MeshStandardMaterial({
         color: 0xf8fafc,
-        roughness: 0.75,
+        roughness: 0.72,
         transparent: true,
         opacity: 1.0,
+      }),
+      wallCoping: new THREE.MeshStandardMaterial({
+        color: 0xcbd5e1,
+        roughness: 0.38,
+        metalness: 0.28,
+      }),
+      wallCopingF2: new THREE.MeshStandardMaterial({
+        color: 0xcbd5e1,
+        roughness: 0.38,
+        metalness: 0.28,
+        transparent: true,
+        opacity: 1.0,
+      }),
+      wallPilaster: new THREE.MeshStandardMaterial({
+        color: 0xe2e8f0,
+        roughness: 0.64,
+        metalness: 0.08,
+      }),
+      ledCove: new THREE.MeshBasicMaterial({
+        color: 0xfef3c7,
+        transparent: true,
+        opacity: 0.78,
+        toneMapped: false,
+      }),
+      ledCoveF2: new THREE.MeshBasicMaterial({
+        color: 0xfef3c7,
+        transparent: true,
+        opacity: 0.78,
+        toneMapped: false,
+      }),
+      brushedSteel: new THREE.MeshStandardMaterial({
+        color: 0xcbd5e1,
+        roughness: 0.24,
+        metalness: 0.72,
+      }),
+      archGlass: new THREE.MeshStandardMaterial({
+        color: 0xdbeafe,
+        transparent: true,
+        opacity: 0.34,
+        roughness: 0.08,
+        metalness: 0.18,
+      }),
+      spotlightPool: new THREE.MeshBasicMaterial({
+        map: this.spotPoolTex,
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.11,
+        depthWrite: false,
       }),
       metalFrame: new THREE.MeshStandardMaterial({
         color: 0x334155,
@@ -290,11 +418,11 @@ export class StoreScene {
   }
 
   _buildLighting() {
-    this.lights.hemi = new THREE.HemisphereLight(0xffffff, 0xdbe3ec, 1.25);
+    this.lights.hemi = new THREE.HemisphereLight(0xffffff, 0xdbe3ec, 1.22);
     this.lights.hemi.position.set(0, 32, 0);
     this.scene.add(this.lights.hemi);
 
-    this.lights.sun = new THREE.DirectionalLight(0xfffdf8, 1.45);
+    this.lights.sun = new THREE.DirectionalLight(0xfffdf8, 1.46);
     this.lights.sun.position.set(16, 34, 18);
     this.lights.sun.castShadow = true;
     this.lights.sun.shadow.mapSize.width = 4096;
@@ -308,20 +436,33 @@ export class StoreScene {
     this.lights.sun.shadow.bias = -0.0004;
     this.scene.add(this.lights.sun);
 
-    this.lights.coolFill = new THREE.DirectionalLight(0xe0f2fe, 0.55);
+    this.lights.coolFill = new THREE.DirectionalLight(0xe0f2fe, 0.54);
     this.lights.coolFill.position.set(-18, 24, -12);
     this.scene.add(this.lights.coolFill);
 
-    this.lights.bakeryWarm = new THREE.PointLight(0xfde68a, 0.85, 16);
-    this.lights.bakeryWarm.position.set(12.5, 3.6, -3.5);
+    // Warm retail spotlight accents over key F1 & F2 zones (Entrance, Produce, Bakery, Checkouts, Dairy, F2 Showroom)
+    this.lights.entranceWarm = new THREE.PointLight(0xfef08a, 0.78, 15);
+    this.lights.entranceWarm.position.set(11.0, 3.5, 10.6);
+    this.floorGroups.F1.add(this.lights.entranceWarm);
+
+    this.lights.produceWarm = new THREE.PointLight(0xfde68a, 0.74, 15);
+    this.lights.produceWarm.position.set(11.2, 3.5, 4.0);
+    this.floorGroups.F1.add(this.lights.produceWarm);
+
+    this.lights.bakeryWarm = new THREE.PointLight(0xfde68a, 0.88, 16);
+    this.lights.bakeryWarm.position.set(12.2, 3.6, -3.8);
     this.floorGroups.F1.add(this.lights.bakeryWarm);
+
+    this.lights.checkoutWarm = new THREE.PointLight(0xfef3c7, 0.76, 16);
+    this.lights.checkoutWarm.position.set(-4.8, 3.5, 10.4);
+    this.floorGroups.F1.add(this.lights.checkoutWarm);
 
     this.lights.dairyCool = new THREE.PointLight(0xbae6fd, 0.95, 16);
     this.lights.dairyCool.position.set(-4.5, 3.3, -9.5);
     this.floorGroups.F1.add(this.lights.dairyCool);
 
-    this.lights.f2Showroom = new THREE.PointLight(0xbfdbfe, 0.9, 20);
-    this.lights.f2Showroom.position.set(6.0, 3.5, 1.0);
+    this.lights.f2Showroom = new THREE.PointLight(0xfef3c7, 0.92, 22);
+    this.lights.f2Showroom.position.set(4.5, 3.6, 1.5);
     this.floorGroups.F2.add(this.lights.f2Showroom);
   }
 
@@ -332,28 +473,34 @@ export class StoreScene {
     this.theme = mode === 'dark' ? 'dark' : 'light';
     const isDark = this.theme === 'dark';
 
-    // Exact rich midnight-navy ("كحلي") 3D Dark Mode with gentle retail accent lighting; Light Mode untouched
+    // Smooth radial midnight-navy ("كحلي") 3D Dark Mode & clean daylight Light Mode
     const bgHex = isDark ? 0x0b1120 : 0xeef3f8;
-    this.scene.background.setHex(bgHex);
+    this.scene.background = isDark ? this.bgTexDark : this.bgTexLight;
     this.scene.fog.color.setHex(bgHex);
     this.renderer.toneMappingExposure = isDark ? 1.18 : 1.06;
 
-    // Update Lights (Light Mode restored to crisp f3a05c7 facet-contrast intensities; Dark Mode untouched)
+    // Update Lights & Warm Retail Spotlight Pools
     this.lights.hemi.color.setHex(isDark ? 0x93c5fd : 0xffffff);
     this.lights.hemi.groundColor.setHex(isDark ? 0x0f172a : 0xdbe3ec);
-    this.lights.hemi.intensity = isDark ? 0.76 : 1.25;
+    this.lights.hemi.intensity = isDark ? 0.76 : 1.22;
 
     this.lights.sun.color.setHex(isDark ? 0xe2e8f0 : 0xfffdf8);
-    this.lights.sun.intensity = isDark ? 0.98 : 1.45;
+    this.lights.sun.intensity = isDark ? 0.98 : 1.46;
     this.lights.coolFill.color.setHex(0xe0f2fe);
-    this.lights.coolFill.intensity = isDark ? 0.48 : 0.55;
-    this.lights.bakeryWarm.intensity = isDark ? 1.38 : 0.85;
+    this.lights.coolFill.intensity = isDark ? 0.48 : 0.54;
+    this.lights.entranceWarm.intensity = isDark ? 1.28 : 0.78;
+    this.lights.produceWarm.intensity = isDark ? 1.18 : 0.74;
+    this.lights.bakeryWarm.intensity = isDark ? 1.38 : 0.88;
+    this.lights.checkoutWarm.intensity = isDark ? 1.24 : 0.76;
     this.lights.dairyCool.intensity = isDark ? 1.45 : 0.95;
-    this.lights.f2Showroom.intensity = isDark ? 1.32 : 0.9;
+    this.lights.f2Showroom.intensity = isDark ? 1.34 : 0.92;
 
-    // Update Surface & Rack Materials
+    // Update Surface, Architectural Trim & Rack Materials
     const m = this.themeMaterials;
-    m.podium.color.setHex(isDark ? 0x111827 : 0xcbd5e1);
+    m.podium.color.setHex(isDark ? 0x131c2e : 0xcbd5e1);
+    m.apronOuter.color.setHex(isDark ? 0x0d1526 : 0xdbe3ec);
+    m.apronTrim.color.setHex(isDark ? 0x334155 : 0x94a3b8);
+    m.plinthShadow.opacity = isDark ? 0.82 : 0.55;
     m.floorF1.map = isDark ? this.floorTexDark : this.floorTexLight;
     m.floorF1.needsUpdate = true;
     m.floorF2.map = isDark ? this.floorTexDark : this.floorTexLight;
@@ -362,6 +509,18 @@ export class StoreScene {
 
     m.wall.color.setHex(isDark ? 0x1e293b : 0xf8fafc);
     m.wallF2.color.setHex(isDark ? 0x1e293b : 0xf8fafc);
+    m.wallCoping.color.setHex(isDark ? 0x3b4a61 : 0xcbd5e1);
+    m.wallCopingF2.color.setHex(isDark ? 0x3b4a61 : 0xcbd5e1);
+    m.wallPilaster.color.setHex(isDark ? 0x263449 : 0xe2e8f0);
+    m.ledCove.color.setHex(isDark ? 0xfef3c7 : 0xfde68a);
+    m.ledCove.opacity = isDark ? 0.94 : 0.76;
+    m.ledCoveF2.color.setHex(isDark ? 0xfef3c7 : 0xfde68a);
+    m.ledCoveF2.opacity = this.floorView === 'BOTH' ? (isDark ? 0.52 : 0.42) : isDark ? 0.94 : 0.76;
+    m.brushedSteel.color.setHex(isDark ? 0x94a3b8 : 0xcbd5e1);
+    m.archGlass.color.setHex(isDark ? 0x7dd3fc : 0xdbeafe);
+    m.archGlass.opacity = isDark ? 0.28 : 0.36;
+    m.spotlightPool.opacity = isDark ? 0.17 : 0.11;
+
     m.metalFrame.color.setHex(isDark ? 0x475569 : 0x334155);
     m.backPanel.color.setHex(isDark ? 0x1e293b : 0xe2e8f0);
     m.shelfDeck.color.setHex(isDark ? 0x334155 : 0xf8fafc);
@@ -400,6 +559,8 @@ export class StoreScene {
       this.themeMaterials.floorF2.needsUpdate = true;
       this.themeMaterials.slabUndersideF2.opacity = 1.0;
       this.themeMaterials.wallF2.opacity = 1.0;
+      this.themeMaterials.wallCopingF2.opacity = 1.0;
+      this.themeMaterials.ledCoveF2.opacity = this.theme === 'dark' ? 0.94 : 0.76;
     } else if (valid === 'F2') {
       // STRICT F2 ISOLATION: Completely hide Floor 1 & multi-floor shafts; render ONLY Floor 2 standalone
       this.floorGroups.F1.visible = false;
@@ -412,6 +573,8 @@ export class StoreScene {
       this.themeMaterials.floorF2.needsUpdate = true;
       this.themeMaterials.slabUndersideF2.opacity = 1.0;
       this.themeMaterials.wallF2.opacity = 1.0;
+      this.themeMaterials.wallCopingF2.opacity = 1.0;
+      this.themeMaterials.ledCoveF2.opacity = this.theme === 'dark' ? 0.94 : 0.76;
     } else {
       // 'BOTH': Explicit Dual-Floor View (F1 + F2 exploded cutaway + 3D Escalators & Elevator)
       this.floorGroups.F1.visible = true;
@@ -424,6 +587,8 @@ export class StoreScene {
       this.themeMaterials.floorF2.needsUpdate = true;
       this.themeMaterials.slabUndersideF2.opacity = 0.25;
       this.themeMaterials.wallF2.opacity = 0.55;
+      this.themeMaterials.wallCopingF2.opacity = 0.55;
+      this.themeMaterials.ledCoveF2.opacity = this.theme === 'dark' ? 0.52 : 0.42;
     }
 
     // Update raycastable interactive hitboxes so hidden floors cannot intercept taps
@@ -647,66 +812,172 @@ export class StoreScene {
   }
   _createTiledFloorTexture(isDark = false) {
     const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 512;
+    canvas.width = 1024;
+    canvas.height = 1024;
     const ctx = canvas.getContext('2d');
 
-    ctx.fillStyle = isDark ? '#0F172A' : '#F8FAFC';
-    ctx.fillRect(0, 0, 512, 512);
+    // Base grout & porcelain slab palette (calm tone-on-tone so floor typography stays 100% dominant)
+    ctx.fillStyle = isDark ? '#0D1526' : '#E7EEF5';
+    ctx.fillRect(0, 0, 1024, 1024);
 
-    const step = 64;
-    for (let x = 0; x < 512; x += step) {
-      for (let y = 0; y < 512; y += step) {
-        const even = (x / step + y / step) % 2 === 0;
-        ctx.fillStyle = isDark
-          ? even
-            ? '#131D31'
-            : '#0F172A'
-          : even
-          ? '#F9FBFC'
-          : '#F2F6FA';
-        ctx.fillRect(x + 1, y + 1, step - 2, step - 2);
+    const step = 128; // 8x8 porcelain tiles per repeat block -> realistic large-format hypermarket tiles
+    const darkTiles = ['#10192C', '#121C31', '#0F172A', '#131E33'];
+    const lightTiles = ['#F8FAFC', '#F4F7FB', '#F9FBFC', '#F1F5F9'];
+
+    for (let gx = 0; gx < 8; gx++) {
+      for (let gy = 0; gy < 8; gy++) {
+        const x = gx * step;
+        const y = gy * step;
+        // Deterministic subtle porcelain slab tone variation
+        const variantIdx = (gx * 3 + gy * 5 + ((gx ^ gy) & 1)) % 4;
+        ctx.fillStyle = isDark ? darkTiles[variantIdx] : lightTiles[variantIdx];
+        ctx.fillRect(x + 1.5, y + 1.5, step - 3, step - 3);
+
+        // Gentle diagonal porcelain sheen gradient inside each slab
+        const tileGrad = ctx.createLinearGradient(x, y, x + step, y + step);
+        if (isDark) {
+          tileGrad.addColorStop(0, 'rgba(255, 255, 255, 0.024)');
+          tileGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.0)');
+          tileGrad.addColorStop(1, 'rgba(2, 6, 23, 0.09)');
+        } else {
+          tileGrad.addColorStop(0, 'rgba(255, 255, 255, 0.55)');
+          tileGrad.addColorStop(0.55, 'rgba(255, 255, 255, 0.0)');
+          tileGrad.addColorStop(1, 'rgba(148, 163, 184, 0.09)');
+        }
+        ctx.fillStyle = tileGrad;
+        ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
+
+        // Crisp subtle porcelain bevel highlight on top-left edge
+        ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.06)' : 'rgba(255, 255, 255, 0.75)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x + 2, y + step - 2);
+        ctx.lineTo(x + 2, y + 2);
+        ctx.lineTo(x + step - 2, y + 2);
+        ctx.stroke();
       }
     }
 
-    ctx.strokeStyle = isDark ? '#1E293B' : '#E2E8F0';
-    ctx.lineWidth = 2;
-    for (let i = 0; i <= 512; i += step) {
+    // Micro-grout lines (every 128px) + subtle architectural expansion joint (every 512px)
+    for (let i = 0; i <= 1024; i += step) {
+      const isMajorJoint = i % 512 === 0;
+      ctx.strokeStyle = isDark
+        ? isMajorJoint
+          ? '#24324A'
+          : '#182338'
+        : isMajorJoint
+        ? '#CBD5E1'
+        : '#E2E8F0';
+      ctx.lineWidth = isMajorJoint ? 3 : 1.75;
+
       ctx.beginPath();
       ctx.moveTo(i, 0);
-      ctx.lineTo(i, 512);
+      ctx.lineTo(i, 1024);
       ctx.stroke();
 
       ctx.beginPath();
       ctx.moveTo(0, i);
-      ctx.lineTo(512, i);
+      ctx.lineTo(1024, i);
       ctx.stroke();
     }
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(14, 11);
+    tex.repeat.set(7.5, 5.6);
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
     tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
     return tex;
+  }
+
+  _createFloorRoughnessTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+
+    // Grout joints are matte (high roughness ~235); satin porcelain faces vary subtly (~135..165)
+    ctx.fillStyle = '#EBEBEB';
+    ctx.fillRect(0, 0, 512, 512);
+
+    const step = 64;
+    const shades = ['#8C8C8C', '#969696', '#858585', '#9E9E9E'];
+    for (let gx = 0; gx < 8; gx++) {
+      for (let gy = 0; gy < 8; gy++) {
+        const idx = (gx * 3 + gy * 5) % 4;
+        ctx.fillStyle = shades[idx];
+        ctx.fillRect(gx * step + 2, gy * step + 2, step - 4, step - 4);
+      }
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(7.5, 5.6);
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    return tex;
+  }
+
+  _addSpotlightPool(targetGroup, x, z, radiusX, radiusZ) {
+    const pool = new THREE.Mesh(new THREE.PlaneGeometry(radiusX * 2, radiusZ * 2), this.themeMaterials.spotlightPool);
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(x, 0.015, z);
+    pool.renderOrder = 1;
+    targetGroup.add(pool);
   }
 
   _buildFloor1ShellAndLandmarks() {
     const f1 = this.floorGroups.F1;
     const m = this.themeMaterials;
 
-    // Outer podium slab
-    const podium = new THREE.Mesh(new THREE.BoxGeometry(37.6, 0.36, 29.2), m.podium);
-    podium.position.set(0, -0.2, 0);
+    // Soft architectural ground contact shadow underneath the building plinth
+    const plinthShadow = new THREE.Mesh(new THREE.PlaneGeometry(39.4, 32.2), m.plinthShadow);
+    plinthShadow.rotation.x = -Math.PI / 2;
+    plinthShadow.position.set(0, -0.39, 0.55);
+    f1.add(plinthShadow);
+
+    // Sleek tight architectural perimeter apron & brushed curb border framing the building footprint (X ∈ [-17.1, +17.1], Z ∈ [-13.2, +14.3])
+    const outerApron = new THREE.Mesh(new THREE.BoxGeometry(34.2, 0.2, 27.5), m.apronOuter);
+    outerApron.position.set(0, -0.29, 0.55);
+    outerApron.receiveShadow = true;
+    f1.add(outerApron);
+
+    const podium = new THREE.Mesh(new THREE.BoxGeometry(33.4, 0.34, 26.8), m.podium);
+    podium.position.set(0, -0.18, 0.55);
     podium.receiveShadow = true;
     f1.add(podium);
 
-    // Main tiled hypermarket floor
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(35.6, 26.8), m.floorF1);
+    // Crisp metallic perimeter curb molding around the podium deck
+    [
+      { w: 33.52, d: 0.12, x: 0, z: 13.97 },
+      { w: 33.52, d: 0.12, x: 0, z: -12.87 },
+      { w: 0.12, d: 26.92, x: -16.72, z: 0.55 },
+      { w: 0.12, d: 26.92, x: 16.72, z: 0.55 },
+    ].forEach(({ w, d, x, z }) => {
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), m.apronTrim);
+      curb.position.set(x, -0.01, z);
+      f1.add(curb);
+    });
+
+    // Subtle recessed warm LED accent strip inlaid along the front retail promenade edge
+    const promenadeLed = new THREE.Mesh(new THREE.BoxGeometry(31.8, 0.035, 0.07), m.ledCove);
+    promenadeLed.position.set(0, 0.005, 13.78);
+    f1.add(promenadeLed);
+
+    // Main tiled hypermarket floor (snug to building footprint)
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(32.5, 26.0), m.floorF1);
     floor.rotation.x = -Math.PI / 2;
+    floor.position.set(0, 0, 0.48);
     floor.receiveShadow = true;
     f1.add(floor);
+
+    // Subtle warm retail spotlight pools over key F1 zones (Entrance, Produce, Bakery, Checkouts)
+    this._addSpotlightPool(f1, 11.0, 10.2, 4.6, 3.8);
+    this._addSpotlightPool(f1, 11.2, 3.8, 5.2, 4.4);
+    this._addSpotlightPool(f1, 11.2, -3.8, 5.0, 4.2);
+    this._addSpotlightPool(f1, -4.8, 10.4, 6.4, 3.4);
 
     // Zone Accent Floor Mats
     const addFloorZone = (x, z, w, d, colorHex, opacity = 0.16) => {
@@ -731,16 +1002,28 @@ export class StoreScene {
     addFloorZone(3.0, -10.1, 7.5, 3.1, 0xf87171, 0.14); // Butchery
     addFloorZone(-10.8, 0.0, 8.0, 13.5, 0xa78bfa, 0.08); // Detergents
 
-    // Cutaway Perimeter Walls
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(35.8, 3.8, 0.35), m.wall);
+    // Cutaway Perimeter Walls + Architectural Coping Caps + Recessed LED Cove Strips
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(32.36, 3.8, 0.35), m.wall);
     backWall.position.set(0, 1.9, -12.3);
     backWall.castShadow = true;
     backWall.receiveShadow = true;
     f1.add(backWall);
 
-    const backStripe = new THREE.Mesh(new THREE.BoxGeometry(35.7, 0.3, 0.38), m.trimOrange);
-    backStripe.position.set(0, 3.35, -12.28);
+    const backCoping = new THREE.Mesh(new THREE.BoxGeometry(32.5, 0.1, 0.46), m.wallCoping);
+    backCoping.position.set(0, 3.85, -12.3);
+    f1.add(backCoping);
+
+    const backStripe = new THREE.Mesh(new THREE.BoxGeometry(32.1, 0.26, 0.38), m.trimOrange);
+    backStripe.position.set(0, 3.38, -12.28);
     f1.add(backStripe);
+
+    const backCoveLed = new THREE.Mesh(new THREE.BoxGeometry(31.8, 0.075, 0.09), m.ledCove);
+    backCoveLed.position.set(0, 3.66, -12.09);
+    f1.add(backCoveLed);
+
+    const backPlinth = new THREE.Mesh(new THREE.BoxGeometry(32.0, 0.14, 0.06), m.apronTrim);
+    backPlinth.position.set(0, 0.07, -12.1);
+    f1.add(backPlinth);
 
     const westWall = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.8, 25.8), m.wall);
     westWall.position.set(-16.0, 1.9, 0.4);
@@ -748,9 +1031,17 @@ export class StoreScene {
     westWall.receiveShadow = true;
     f1.add(westWall);
 
-    const westStripe = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.3, 25.7), m.trimOrange);
-    westStripe.position.set(-15.98, 3.35, 0.4);
+    const westCoping = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.1, 25.92), m.wallCoping);
+    westCoping.position.set(-16.0, 3.85, 0.4);
+    f1.add(westCoping);
+
+    const westStripe = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.26, 25.6), m.trimOrange);
+    westStripe.position.set(-15.98, 3.38, 0.4);
     f1.add(westStripe);
+
+    const westCoveLed = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.075, 25.4), m.ledCove);
+    westCoveLed.position.set(-15.79, 3.66, 0.4);
+    f1.add(westCoveLed);
 
     const eastWall = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.8, 25.8), m.wall);
     eastWall.position.set(16.0, 1.9, 0.4);
@@ -758,47 +1049,151 @@ export class StoreScene {
     eastWall.receiveShadow = true;
     f1.add(eastWall);
 
-    const eastStripe = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.3, 25.7), m.trimOrange);
-    eastStripe.position.set(15.98, 3.35, 0.4);
+    const eastCoping = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.1, 25.92), m.wallCoping);
+    eastCoping.position.set(16.0, 3.85, 0.4);
+    f1.add(eastCoping);
+
+    const eastStripe = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.26, 25.6), m.trimOrange);
+    eastStripe.position.set(15.98, 3.38, 0.4);
     f1.add(eastStripe);
 
-    // Front Low Cutaway Glass Curtain Wall
-    const frontCenterGlass = new THREE.Mesh(new THREE.BoxGeometry(17.5, 0.85, 0.14), m.glassCurtain);
-    frontCenterGlass.position.set(-0.2, 0.425, 13.2);
+    const eastCoveLed = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.075, 25.4), m.ledCove);
+    eastCoveLed.position.set(15.79, 3.66, 0.4);
+    f1.add(eastCoveLed);
+
+    // Architectural Structural Corner & Wall Bay Pilasters
+    [
+      [-16.0, -12.3],
+      [16.0, -12.3],
+      [-16.0, 13.25],
+      [16.0, 13.25],
+    ].forEach(([px, pz]) => {
+      const cornerCol = new THREE.Mesh(new THREE.BoxGeometry(0.54, 3.92, 0.54), m.wallPilaster);
+      cornerCol.position.set(px, 1.96, pz);
+      cornerCol.castShadow = true;
+      const colCap = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.1, 0.62), m.wallCoping);
+      colCap.position.set(px, 3.95, pz);
+      f1.add(cornerCol, colCap);
+    });
+
+    [-10.5, -3.5, 3.5, 10.5].forEach((wx) => {
+      const pilaster = new THREE.Mesh(new THREE.BoxGeometry(0.34, 3.78, 0.14), m.wallPilaster);
+      pilaster.position.set(wx, 1.89, -12.08);
+      f1.add(pilaster);
+    });
+    [-7.5, -1.0, 5.5].forEach((wz) => {
+      const wPil = new THREE.Mesh(new THREE.BoxGeometry(0.14, 3.78, 0.34), m.wallPilaster);
+      wPil.position.set(-15.78, 1.89, wz);
+      const ePil = wPil.clone();
+      ePil.position.x = 15.78;
+      f1.add(wPil, ePil);
+    });
+
+    // Front Low Cutaway Glass Curtain Wall with Brushed Stainless Stanchions & Top Cap
+    const frontCenterGlass = new THREE.Mesh(new THREE.BoxGeometry(17.5, 0.85, 0.1), m.glassCurtain);
+    frontCenterGlass.position.set(-0.2, 0.44, 13.2);
     f1.add(frontCenterGlass);
 
-    const frontRail = new THREE.Mesh(new THREE.BoxGeometry(17.5, 0.08, 0.18), m.trimNavy);
-    frontRail.position.set(-0.2, 0.86, 13.2);
+    const frontBottomShoe = new THREE.Mesh(new THREE.BoxGeometry(17.6, 0.08, 0.18), m.brushedSteel);
+    frontBottomShoe.position.set(-0.2, 0.04, 13.2);
+    f1.add(frontBottomShoe);
+
+    const frontRail = new THREE.Mesh(new THREE.BoxGeometry(17.6, 0.075, 0.16), m.brushedSteel);
+    frontRail.position.set(-0.2, 0.89, 13.2);
     f1.add(frontRail);
+
+    for (let sx = -8.9; sx <= 8.6; sx += 3.5) {
+      const stanchion = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.9, 0.14), m.brushedSteel);
+      stanchion.position.set(sx, 0.45, 13.2);
+      f1.add(stanchion);
+    }
 
     // Entrance Gate & Kiosk + Checkouts on F1
     this._buildEntranceAndCheckouts(f1);
   }
 
   _buildEntranceAndCheckouts(targetGroup) {
-    // 1. ENTRANCE GATE & TOUCH KIOSK (X = 11.0, Z = 11.8)
+    const m = this.themeMaterials;
+
+    // 1. ENTRANCE GATE, CANOPY & AUTOMATIC GLASS DOORS (X = 11.0, Z = 11.8)
     const entGroup = new THREE.Group();
     entGroup.position.set(11.0, 0, 11.8);
 
-    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4 });
-    const leftPillar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.52, 0.32), pillarMat);
-    leftPillar.position.set(-2.1, 1.26, 0.82);
+    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.36, metalness: 0.22 });
+    const portalGlowMat = new THREE.MeshBasicMaterial({ color: 0x6ee7b7, toneMapped: false });
+    const leftPillar = new THREE.Mesh(new THREE.BoxGeometry(0.36, 2.58, 0.36), pillarMat);
+    leftPillar.position.set(-2.15, 1.29, 0.82);
     leftPillar.castShadow = true;
     const rightPillar = leftPillar.clone();
-    rightPillar.position.x = 2.1;
+    rightPillar.position.x = 2.15;
     entGroup.add(leftPillar, rightPillar);
 
-    // Unified tilted Entrance Arch Fascia ("المدخل / ENTRANCE" + Fathalla logo) so the header box
-    // and sign planes share identical orientation with zero mesh intersection or obstructing strip
+    // Brushed steel pillar bases + vertical illuminated emerald portal trim strips
+    [-2.15, 2.15].forEach((px) => {
+      const baseCollar = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.12, 0.46), m.brushedSteel);
+      baseCollar.position.set(px, 0.06, 0.82);
+      const ledStrip = new THREE.Mesh(new THREE.BoxGeometry(0.055, 2.34, 0.05), portalGlowMat);
+      ledStrip.position.set(px + (px < 0 ? 0.19 : -0.19), 1.26, 0.96);
+      entGroup.add(baseCollar, ledStrip);
+    });
+
+    // Projecting Architectural Glass & Brushed-Steel Entrance Canopy Overhang
+    const canopyFrame = new THREE.Mesh(new THREE.BoxGeometry(4.86, 0.09, 1.22), pillarMat);
+    canopyFrame.position.set(0, 2.42, 1.26);
+    canopyFrame.castShadow = true;
+    const canopyGlass = new THREE.Mesh(new THREE.BoxGeometry(4.62, 0.045, 1.06), m.archGlass);
+    canopyGlass.position.set(0, 2.45, 1.28);
+    const canopyFrontTrim = new THREE.Mesh(new THREE.BoxGeometry(4.88, 0.05, 0.06), portalGlowMat);
+    canopyFrontTrim.position.set(0, 2.42, 1.88);
+    entGroup.add(canopyFrame, canopyGlass, canopyFrontTrim);
+
+    // Brushed stainless canopy tie-rods & recessed warm LED soffit downlights
+    [-1.75, 1.75].forEach((rx) => {
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.82, 8), m.brushedSteel);
+      rod.position.set(rx, 2.72, 1.38);
+      rod.rotation.x = 0.62;
+      entGroup.add(rod);
+    });
+    [-1.35, 0, 1.35].forEach((lx) => {
+      const downlight = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.11, 0.025, 14),
+        m.ledCove
+      );
+      downlight.position.set(lx, 2.37, 1.26);
+      entGroup.add(downlight);
+    });
+
+    // Automatic Sliding Tempered Glass Door Panels (parted cleanly around central 1.85m entryway)
+    const transomBeam = new THREE.Mesh(new THREE.BoxGeometry(4.06, 0.14, 0.16), m.brushedSteel);
+    transomBeam.position.set(0, 2.32, 0.82);
+    const sensorBox = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.09, 0.22), pillarMat);
+    sensorBox.position.set(0, 2.34, 0.92);
+    entGroup.add(transomBeam, sensorBox);
+
+    [-1.46, 1.46].forEach((dx) => {
+      const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(1.02, 2.22, 0.045), m.archGlass);
+      doorLeaf.position.set(dx, 1.12, 0.82);
+      const innerStile = new THREE.Mesh(new THREE.BoxGeometry(0.05, 2.24, 0.07), m.brushedSteel);
+      innerStile.position.set(dx + (dx < 0 ? 0.51 : -0.51), 1.12, 0.82);
+      const safetyEtchBar = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.06, 0.055), m.brushedSteel);
+      safetyEtchBar.position.set(dx, 1.05, 0.82);
+      entGroup.add(doorLeaf, innerStile, safetyEtchBar);
+    });
+
+    // Unified tilted Entrance Arch Fascia ("المدخل / ENTRANCE" + Fathalla logo)
     const archFasciaGroup = new THREE.Group();
-    archFasciaGroup.position.set(0, 2.94, 0.82);
+    archFasciaGroup.position.set(0, 2.98, 0.82);
     archFasciaGroup.rotation.x = -0.18;
 
     const archHeader = new THREE.Mesh(
-      new THREE.BoxGeometry(4.8, 1.18, 0.32),
-      new THREE.MeshStandardMaterial({ color: 0x064e3b, roughness: 0.42 })
+      new THREE.BoxGeometry(4.86, 1.2, 0.34),
+      new THREE.MeshStandardMaterial({ color: 0x064e3b, roughness: 0.38 })
     );
     archFasciaGroup.add(archHeader);
+
+    const archTrimRing = new THREE.Mesh(new THREE.BoxGeometry(4.92, 1.26, 0.26), m.brushedSteel);
+    archTrimRing.position.z = -0.02;
+    archFasciaGroup.add(archTrimRing);
 
     const archSignTex = this._createEntranceArchSignTexture();
     const archSignMat = new THREE.MeshBasicMaterial({
@@ -806,37 +1201,51 @@ export class StoreScene {
       transparent: true,
       toneMapped: false,
     });
-    const archPlaneFront = new THREE.Mesh(new THREE.PlaneGeometry(4.72, 1.14), archSignMat);
-    archPlaneFront.position.set(0, 0, 0.175);
+    const archPlaneFront = new THREE.Mesh(new THREE.PlaneGeometry(4.74, 1.15), archSignMat);
+    archPlaneFront.position.set(0, 0, 0.18);
 
-    const archPlaneBack = new THREE.Mesh(new THREE.PlaneGeometry(4.72, 1.14), archSignMat);
-    archPlaneBack.position.set(0, 0, -0.175);
+    const archPlaneBack = new THREE.Mesh(new THREE.PlaneGeometry(4.74, 1.15), archSignMat);
+    archPlaneBack.position.set(0, 0, -0.18);
     archPlaneBack.rotation.y = Math.PI;
 
     archFasciaGroup.add(archPlaneFront, archPlaneBack);
     entGroup.add(archFasciaGroup);
 
+    // Architectural Entrance Mat with Brushed Aluminum Threshold Frame & Ribbed Insert
+    const matFrame = new THREE.Mesh(new THREE.BoxGeometry(3.84, 0.016, 2.38), m.brushedSteel);
+    matFrame.position.set(0, 0.008, 0.32);
     const welcomeCarpet = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.6, 2.2),
-      new THREE.MeshStandardMaterial({ color: 0x059669, roughness: 0.85 })
+      new THREE.PlaneGeometry(3.64, 2.18),
+      new THREE.MeshStandardMaterial({ color: 0x065f46, roughness: 0.9 })
     );
     welcomeCarpet.rotation.x = -Math.PI / 2;
-    welcomeCarpet.position.set(0, 0.018, 0.2);
-    entGroup.add(welcomeCarpet);
+    welcomeCarpet.position.set(0, 0.019, 0.32);
+    entGroup.add(matFrame, welcomeCarpet);
+
+    for (let rz = -0.55; rz <= 1.15; rz += 0.34) {
+      const matRib = new THREE.Mesh(
+        new THREE.PlaneGeometry(3.36, 0.08),
+        new THREE.MeshStandardMaterial({ color: 0x047857, roughness: 0.85 })
+      );
+      matRib.rotation.x = -Math.PI / 2;
+      matRib.position.set(0, 0.021, rz);
+      entGroup.add(matRib);
+    }
 
     const gateGlassMat = new THREE.MeshStandardMaterial({
       color: 0x34d399,
       transparent: true,
-      opacity: 0.5,
+      opacity: 0.48,
+      roughness: 0.12,
     });
-    [-1.1, 1.1].forEach((gx) => {
+    [-1.12, 1.12].forEach((gx) => {
       const post = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.08, 0.08, 1.0, 12),
-        new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.6, roughness: 0.3 })
+        new THREE.CylinderGeometry(0.075, 0.085, 1.02, 14),
+        m.brushedSteel
       );
-      post.position.set(gx, 0.5, -0.2);
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.72, 0.05), gateGlassMat);
-      wing.position.set(gx * 0.55, 0.52, -0.45);
+      post.position.set(gx, 0.51, -0.25);
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.72, 0.045), gateGlassMat);
+      wing.position.set(gx * 0.56, 0.52, -0.48);
       wing.rotation.y = gx < 0 ? 0.35 : -0.35;
       entGroup.add(post, wing);
     });
@@ -865,7 +1274,7 @@ export class StoreScene {
     kioskStand.rotation.y = -0.35;
     entGroup.add(kioskStand);
 
-    // Pulsing "You Are Here" floor beacon
+    // Static "You Are Here" floor beacon
     this.youAreHereRing = new THREE.Mesh(
       new THREE.RingGeometry(0.45, 0.72, 32),
       new THREE.MeshBasicMaterial({
@@ -892,47 +1301,50 @@ export class StoreScene {
       const cart = new THREE.Group();
       const basket = new THREE.Mesh(
         new THREE.BoxGeometry(0.52, 0.36, 0.72),
-        new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.4, roughness: 0.4 })
+        m.brushedSteel
       );
       basket.position.y = 0.52;
       const handle = new THREE.Mesh(
         new THREE.BoxGeometry(0.54, 0.07, 0.08),
-        new THREE.MeshStandardMaterial({ color: 0xea580c })
+        m.trimOrange
       );
       handle.position.set(0, 0.76, 0.34);
       cart.add(basket, handle);
-      cart.position.set(3.2, 0, -0.3 - c * 0.52);
+      cart.position.set(3.25, 0, -0.3 - c * 0.52);
       entGroup.add(cart);
     }
 
-    // Small planted welcome accents beside the entrance arch soften the retail geometry.
-    const planterMat = new THREE.MeshStandardMaterial({ color: 0xc96d44, roughness: 0.72 });
-    const foliageMat = new THREE.MeshStandardMaterial({ color: 0x22a06b, roughness: 0.78 });
-    const foliageLightMat = new THREE.MeshStandardMaterial({ color: 0x65c991, roughness: 0.8 });
+    // Architectural Planter Boxes & Greenery Accents flanking the Entrance Canopy
+    const planterBoxMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.15 });
+    const foliageMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.75 });
+    const foliageMidMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.78 });
+    const foliageLightMat = new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.8 });
     [
-      { x: -2.95, z: 0.28 },
-      { x: 2.95, z: 0.28 },
+      { x: -2.95, z: 0.78 },
+      { x: 2.95, z: 0.78 },
     ].forEach(({ x, z }) => {
       const planter = new THREE.Group();
-      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.27, 0.42, 14), planterMat);
-      pot.position.y = 0.21;
+      const trough = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.46, 0.62), planterBoxMat);
+      trough.position.y = 0.23;
+      trough.castShadow = true;
+      const rim = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.05, 0.68), m.brushedSteel);
+      rim.position.y = 0.47;
       const soil = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.28, 0.28, 0.035, 14),
+        new THREE.BoxGeometry(0.84, 0.03, 0.54),
         new THREE.MeshStandardMaterial({ color: 0x4b3628, roughness: 1 })
       );
-      soil.position.y = 0.43;
-      planter.add(pot, soil);
+      soil.position.y = 0.45;
+      planter.add(trough, rim, soil);
       [
-        [-0.18, 0.78, 0],
-        [0.18, 0.84, 0.03],
-        [0, 0.98, -0.12],
-        [0.02, 1.08, 0.14],
-      ].forEach(([lx, ly, lz], index) => {
-        const leaf = new THREE.Mesh(
-          new THREE.SphereGeometry(index > 1 ? 0.16 : 0.2, 10, 8),
-          index % 2 ? foliageLightMat : foliageMat
-        );
-        leaf.scale.set(0.72, 1.45, 0.72);
+        [-0.24, 0.78, 0.02, 0.21],
+        [0.0, 0.94, -0.06, 0.24],
+        [0.24, 0.8, 0.04, 0.21],
+        [-0.12, 1.08, 0.08, 0.17],
+        [0.14, 1.06, -0.04, 0.17],
+      ].forEach(([lx, ly, lz, rad], index) => {
+        const leafMat = index % 3 === 0 ? foliageMat : index % 3 === 1 ? foliageMidMat : foliageLightMat;
+        const leaf = new THREE.Mesh(new THREE.SphereGeometry(rad, 10, 8), leafMat);
+        leaf.scale.set(0.82, 1.48, 0.82);
         leaf.position.set(lx, ly, lz);
         planter.add(leaf);
       });
@@ -942,34 +1354,67 @@ export class StoreScene {
 
     targetGroup.add(entGroup);
 
-    // 2. CHECKOUT COUNTERS (5 Lanes: X = -9.8 to +0.2, Z = +10.6)
+    // 2. CHECKOUT COUNTERS (5 Lanes: X = -9.8 to +0.2, Z = +10.6) with Glass Dividers & Brushed Steel Trim
     const checkoutXs = [-9.8, -7.3, -4.8, -2.3, 0.2];
-    checkoutXs.forEach((cx, idx) => {
+    const counterBodyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.48 });
+    const beltMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.78 });
+    const posScreenMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
+
+    checkoutXs.forEach((cx) => {
       const lane = new THREE.Group();
       lane.position.set(cx, 0, 10.6);
 
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(1.15, 0.86, 2.45),
-        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 })
-      );
+      const body = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.86, 2.45), counterBodyMat);
       body.position.y = 0.43;
       body.castShadow = true;
       body.receiveShadow = true;
       lane.add(body);
 
-      const accent = new THREE.Mesh(
-        new THREE.BoxGeometry(1.17, 0.72, 0.08),
-        this.themeMaterials.trimOrange
-      );
+      // Brushed stainless steel counter top trim & scanner plate
+      const topTrim = new THREE.Mesh(new THREE.BoxGeometry(1.21, 0.045, 2.51), m.brushedSteel);
+      topTrim.position.y = 0.875;
+      const scannerPlate = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.025, 0.46), m.brushedSteel);
+      scannerPlate.position.set(0.24, 0.905, 0.12);
+      lane.add(topTrim, scannerPlate);
+
+      const accent = new THREE.Mesh(new THREE.BoxGeometry(1.17, 0.72, 0.08), m.trimOrange);
       accent.position.set(0, 0.4, -1.21);
       lane.add(accent);
 
-      const belt = new THREE.Mesh(
-        new THREE.BoxGeometry(0.62, 0.06, 2.0),
-        new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.8 })
-      );
-      belt.position.set(-0.18, 0.88, 0);
+      const belt = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.045, 1.96), beltMat);
+      belt.position.set(-0.2, 0.905, -0.06);
       lane.add(belt);
+
+      // Sleek Tempered-Glass Customer Divider Screen & Brushed Steel Stanchions
+      const glassDivider = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.52, 1.56), m.archGlass);
+      glassDivider.position.set(-0.55, 1.16, 0.12);
+      const divPostFront = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.56, 8), m.brushedSteel);
+      divPostFront.position.set(-0.55, 1.17, -0.64);
+      const divPostRear = divPostFront.clone();
+      divPostRear.position.z = 0.88;
+      const divTopBar = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.035, 1.6), m.brushedSteel);
+      divTopBar.position.set(-0.55, 1.43, 0.12);
+      lane.add(glassDivider, divPostFront, divPostRear, divTopBar);
+
+      // POS Touch Monitor & Pole + Subtle Warm Lane Beacon Light (Non-Blue; Blue stays exclusive to Cashier Route)
+      const posPole = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.42, 8), m.brushedSteel);
+      posPole.position.set(0.34, 1.1, 0.22);
+      const posHead = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.22, 0.04), counterBodyMat);
+      posHead.position.set(0.34, 1.32, 0.22);
+      posHead.rotation.y = -0.35;
+      const posDisplay = new THREE.Mesh(new THREE.PlaneGeometry(0.25, 0.17), posScreenMat);
+      posDisplay.position.set(0.33, 1.32, 0.2);
+      posDisplay.rotation.y = Math.PI - 0.35;
+      lane.add(posPole, posHead, posDisplay);
+
+      const lanePole = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.86, 8), m.brushedSteel);
+      lanePole.position.set(0.46, 1.31, -1.04);
+      const laneLamp = new THREE.Mesh(
+        new THREE.BoxGeometry(0.18, 0.18, 0.18),
+        new THREE.MeshBasicMaterial({ color: 0xfde68a })
+      );
+      laneLamp.position.set(0.46, 1.78, -1.04);
+      lane.add(lanePole, laneLamp);
 
       targetGroup.add(lane);
     });
@@ -1009,11 +1454,11 @@ export class StoreScene {
     const f2 = this.floorGroups.F2;
     const m = this.themeMaterials;
     const hole = STORE_CONFIG.verticalConnectors.atriumOpeningF2;
-    // Total slab span: X in [-17.8, +17.8] (35.6m), Z in [-13.4, +13.4] (26.8m)
-    const minX = -17.8;
-    const maxX = 17.8;
-    const minZ = -13.4;
-    const maxZ = 13.4;
+    // Total F2 slab span snug to perimeter walls: X in [-16.25, +16.25] (32.5m), Z in [-12.5, +13.35] (25.85m)
+    const minX = -16.25;
+    const maxX = 16.25;
+    const minZ = -12.5;
+    const maxZ = 13.35;
     const slabThickness = 0.24;
 
     const addSlabPiece = (x1, x2, z1, z2) => {
@@ -1042,28 +1487,44 @@ export class StoreScene {
     addSlabPiece(minX, hole.minX, hole.minZ, hole.maxZ); // West of escalator opening
     addSlabPiece(hole.maxX, maxX, hole.minZ, hole.maxZ); // East of escalator opening
 
-    // Atrium Escalator Well Trim & Glass Safety Balustrade Railings on F2
-    const railGlassMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.36,
-      roughness: 0.15,
-    });
-    const handrailMat = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      metalness: 0.5,
-      roughness: 0.3,
+    // Atrium Escalator Well Brushed-Steel Slab Fascia + Mezzanine Glass Safety Balustrades on F2
+    const holeW = hole.maxX - hole.minX;
+    const holeD = hole.maxZ - hole.minZ;
+    const holeCX = (hole.minX + hole.maxX) / 2;
+    const holeCZ = (hole.minZ + hole.maxZ) / 2;
+
+    // Brushed metallic slab-edge trim around the F2 Atrium opening
+    [
+      { w: holeW + 0.22, d: 0.08, x: holeCX, z: hole.minZ - 0.03 },
+      { w: holeW + 0.22, d: 0.08, x: holeCX, z: hole.maxZ + 0.03 },
+      { w: 0.08, d: holeD + 0.14, x: hole.minX - 0.03, z: holeCZ },
+      { w: 0.08, d: holeD + 0.14, x: hole.maxX + 0.03, z: holeCZ },
+    ].forEach(({ w, d, x, z }) => {
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(w, 0.26, d), m.brushedSteel);
+      trim.position.set(x, -0.11, z);
+      f2.add(trim);
     });
 
     // North & South glass guards along the escalator well (leaving East & West landing entries open!)
-    const holeW = hole.maxX - hole.minX;
-    [hole.minZ - 0.06, hole.maxZ + 0.06].forEach((rz) => {
-      const glass = new THREE.Mesh(new THREE.BoxGeometry(holeW + 0.16, 0.95, 0.06), railGlassMat);
-      glass.position.set((hole.minX + hole.maxX) / 2, 0.48, rz);
-      const topBar = new THREE.Mesh(new THREE.BoxGeometry(holeW + 0.2, 0.07, 0.1), handrailMat);
-      topBar.position.set((hole.minX + hole.maxX) / 2, 0.98, rz);
-      f2.add(glass, topBar);
+    [hole.minZ - 0.07, hole.maxZ + 0.07].forEach((rz) => {
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(holeW + 0.18, 0.94, 0.055), m.archGlass);
+      glass.position.set(holeCX, 0.49, rz);
+      const bottomShoe = new THREE.Mesh(new THREE.BoxGeometry(holeW + 0.24, 0.06, 0.11), m.brushedSteel);
+      bottomShoe.position.set(holeCX, 0.03, rz);
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(holeW + 0.26, 0.065, 0.11), m.brushedSteel);
+      topBar.position.set(holeCX, 0.98, rz);
+      f2.add(glass, bottomShoe, topBar);
+
+      [-holeW / 2 - 0.08, 0, holeW / 2 + 0.08].forEach((ox) => {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.98, 0.095), m.brushedSteel);
+        post.position.set(holeCX + ox, 0.49, rz);
+        f2.add(post);
+      });
     });
+
+    // Subtle warm retail spotlight pools on F2 showroom floor
+    this._addSpotlightPool(f2, 7.2, 1.5, 5.4, 4.4);
+    this._addSpotlightPool(f2, -7.2, 1.5, 5.4, 4.4);
 
     // F2 Department Floor Zone Mats
     const addF2Zone = (x, z, w, d, colorHex) => {
@@ -1086,23 +1547,51 @@ export class StoreScene {
     addF2Zone(-3.5, 0.0, 6.2, 13.8, 0xc026d3); // Corridor G: Apparel & Toys (Magenta)
     addF2Zone(-10.8, 0.0, 8.2, 13.8, 0x65a30d); // Corridor H: Bulk Family Packs (Olive)
 
-    // F2 Cutaway Perimeter Walls (slightly lower 3.2m cutaway for airy overview visibility)
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(35.8, 3.2, 0.32), m.wallF2);
+    // F2 Cutaway Perimeter Walls + Architectural Coping Caps + Recessed LED Cove Strips
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(32.32, 3.2, 0.32), m.wallF2);
     backWall.position.set(0, 1.6, -12.3);
     f2.add(backWall);
+
+    const backCopingF2 = new THREE.Mesh(new THREE.BoxGeometry(32.48, 0.09, 0.42), m.wallCopingF2);
+    backCopingF2.position.set(0, 3.245, -12.3);
+    const backCoveF2 = new THREE.Mesh(new THREE.BoxGeometry(31.8, 0.07, 0.08), m.ledCoveF2);
+    backCoveF2.position.set(0, 3.06, -12.11);
+    f2.add(backCopingF2, backCoveF2);
 
     const westWall = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.2, 25.8), m.wallF2);
     westWall.position.set(-16.0, 1.6, 0.4);
     f2.add(westWall);
 
+    const westCopingF2 = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.09, 25.92), m.wallCopingF2);
+    westCopingF2.position.set(-16.0, 3.245, 0.4);
+    const westCoveF2 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.07, 25.4), m.ledCoveF2);
+    westCoveF2.position.set(-15.81, 3.06, 0.4);
+    f2.add(westCopingF2, westCoveF2);
+
     const eastWall = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.2, 25.8), m.wallF2);
     eastWall.position.set(16.0, 1.6, 0.4);
     f2.add(eastWall);
 
-    const frontGlassF2 = new THREE.Mesh(new THREE.BoxGeometry(31.5, 0.92, 0.12), m.glassCurtain);
-    frontGlassF2.position.set(0, 0.46, 13.2);
-    f2.add(frontGlassF2);
+    const eastCopingF2 = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.09, 25.92), m.wallCopingF2);
+    eastCopingF2.position.set(16.0, 3.245, 0.4);
+    const eastCoveF2 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.07, 25.4), m.ledCoveF2);
+    eastCoveF2.position.set(15.81, 3.06, 0.4);
+    f2.add(eastCopingF2, eastCoveF2);
 
+    // F2 Mezzanine Front Glass Balustrade with Brushed Stainless Handrail & Stanchions
+    const frontGlassF2 = new THREE.Mesh(new THREE.BoxGeometry(31.8, 0.96, 0.09), m.glassCurtain);
+    frontGlassF2.position.set(0, 0.5, 13.2);
+    const f2Shoe = new THREE.Mesh(new THREE.BoxGeometry(31.92, 0.07, 0.16), m.brushedSteel);
+    f2Shoe.position.set(0, 0.035, 13.2);
+    const f2Handrail = new THREE.Mesh(new THREE.BoxGeometry(31.92, 0.07, 0.16), m.brushedSteel);
+    f2Handrail.position.set(0, 1.0, 13.2);
+    f2.add(frontGlassF2, f2Shoe, f2Handrail);
+
+    for (let sx = -15.6; sx <= 15.65; sx += 3.9) {
+      const stanchion = new THREE.Mesh(new THREE.BoxGeometry(0.075, 1.0, 0.13), m.brushedSteel);
+      stanchion.position.set(sx, 0.5, 13.2);
+      f2.add(stanchion);
+    }
   }
 
   /**
@@ -1146,43 +1635,80 @@ export class StoreScene {
       truss.castShadow = true;
       inclineGroup.add(truss);
 
-      // Glowing side LED accent strips along escalator truss
+      // Glowing side LED accent strips + Brushed Stainless Decking + Tempered Glass Balustrades
       const ledMat = new THREE.MeshBasicMaterial({ color: accentHex });
+      const handrailMat = new THREE.MeshStandardMaterial({
+        color: 0x0f172a,
+        roughness: 0.25,
+        metalness: 0.35,
+      });
       [-0.53, 0.53].forEach((sz) => {
         const strip = new THREE.Mesh(new THREE.BoxGeometry(runLen * 0.98, 0.06, 0.03), ledMat);
         strip.position.set(0, -0.02, sz);
         inclineGroup.add(strip);
 
-        // Glass side balustrade + dark moving handrail
-        const glassSide = new THREE.Mesh(
-          new THREE.BoxGeometry(runLen * 0.98, 0.72, 0.04),
-          new THREE.MeshStandardMaterial({
-            color: 0xbae6fd,
-            transparent: true,
-            opacity: 0.38,
-            roughness: 0.1,
-          })
+        // Brushed metallic outer decking skirt along glass base
+        const deckTrim = new THREE.Mesh(
+          new THREE.BoxGeometry(runLen + 0.18, 0.09, 0.08),
+          this.themeMaterials.brushedSteel
         );
-        glassSide.position.set(0, 0.38, sz * 0.92);
+        deckTrim.position.set(0, 0.03, sz * 0.94);
+        inclineGroup.add(deckTrim);
+
+        // Glass side balustrade + dark moving handrail + brushed handrail guide channel
+        const glassSide = new THREE.Mesh(
+          new THREE.BoxGeometry(runLen * 0.99, 0.72, 0.045),
+          this.themeMaterials.archGlass
+        );
+        glassSide.position.set(0, 0.4, sz * 0.92);
         inclineGroup.add(glassSide);
 
-        const handrail = new THREE.Mesh(
-          new THREE.BoxGeometry(runLen + 0.3, 0.08, 0.09),
-          new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.3 })
+        const railGuide = new THREE.Mesh(
+          new THREE.BoxGeometry(runLen + 0.24, 0.035, 0.07),
+          this.themeMaterials.brushedSteel
         );
-        handrail.position.set(0, 0.76, sz * 0.92);
+        railGuide.position.set(0, 0.74, sz * 0.92);
+        inclineGroup.add(railGuide);
+
+        const handrail = new THREE.Mesh(
+          new THREE.BoxGeometry(runLen + 0.3, 0.075, 0.095),
+          handrailMat
+        );
+        handrail.position.set(0, 0.785, sz * 0.92);
         inclineGroup.add(handrail);
       });
 
       unit.add(inclineGroup);
+
+      // Rounded Handrail Newel End-Drums at Bottom & Top Landings
+      [
+        [xStart, yStart],
+        [xEnd, yEnd],
+      ].forEach(([lx, ly]) => {
+        [-0.49, 0.49].forEach((rz) => {
+          const newel = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.36, 0.36, 0.085, 16),
+            handrailMat
+          );
+          newel.rotation.x = Math.PI / 2;
+          newel.position.set(lx, ly + 0.44, zCenter + rz);
+          const newelHub = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.24, 0.24, 0.095, 16),
+            this.themeMaterials.brushedSteel
+          );
+          newelHub.rotation.x = Math.PI / 2;
+          newelHub.position.set(lx, ly + 0.44, zCenter + rz);
+          unit.add(newel, newelHub);
+        });
+      });
 
       // Individual horizontal stair treads along the escalator slope
       const stepCount = Math.max(14, Math.round(runLen * 3.2));
       const treadGeo = new THREE.BoxGeometry(0.28, 0.08, 0.86);
       const treadMat = new THREE.MeshStandardMaterial({
         color: 0x475569,
-        metalness: 0.45,
-        roughness: 0.4,
+        metalness: 0.55,
+        roughness: 0.34,
       });
       const stepInst = new THREE.InstancedMesh(treadGeo, treadMat, stepCount);
       const dummy = new THREE.Object3D();
@@ -1196,14 +1722,19 @@ export class StoreScene {
       stepInst.instanceMatrix.needsUpdate = true;
       unit.add(stepInst);
 
-      // Landing floor plates at bottom and top
-      const plateGeo = new THREE.BoxGeometry(0.75, 0.05, 1.06);
-      const plateMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.4 });
-      const startPlate = new THREE.Mesh(plateGeo, plateMat);
-      startPlate.position.set(xStart, yStart + 0.025, zCenter);
-      const endPlate = new THREE.Mesh(plateGeo, plateMat);
-      endPlate.position.set(xEnd, yEnd + 0.025, zCenter);
-      unit.add(startPlate, endPlate);
+      // Brushed stainless landing comb-plates + safety accent strips at bottom and top
+      const plateGeo = new THREE.BoxGeometry(0.82, 0.045, 1.08);
+      const combAccentMat = new THREE.MeshBasicMaterial({ color: accentHex });
+      [
+        [xStart, yStart],
+        [xEnd, yEnd],
+      ].forEach(([px, py]) => {
+        const plate = new THREE.Mesh(plateGeo, this.themeMaterials.brushedSteel);
+        plate.position.set(px, py + 0.024, zCenter);
+        const combStrip = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.052, 0.96), combAccentMat);
+        combStrip.position.set(px, py + 0.028, zCenter);
+        unit.add(plate, combStrip);
+      });
 
       this.verticalConnectorsGroup.add(unit);
     };
@@ -1252,38 +1783,90 @@ export class StoreScene {
       elevGroup.add(post);
     });
 
-    // Translucent panoramic glass shaft enclosure
+    // Translucent panoramic glass shaft enclosure + Brushed-Steel Structural Spider Rings
     const shaftGlass = new THREE.Mesh(
       new THREE.BoxGeometry(1.86, totalShaftH, 1.66),
-      new THREE.MeshStandardMaterial({
-        color: 0x38bdf8,
-        transparent: true,
-        opacity: 0.22,
-        roughness: 0.1,
-        metalness: 0.2,
-      })
+      this.themeMaterials.archGlass
     );
     shaftGlass.position.y = totalShaftH / 2;
     elevGroup.add(shaftGlass);
 
-    // Elevator cabin + glowing ceiling light
-    const cabin = new THREE.Mesh(
-      new THREE.BoxGeometry(1.56, 2.25, 1.38),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.4, roughness: 0.35 })
-    );
-    cabin.position.y = 1.15;
-    elevGroup.add(cabin);
-    this.elevatorCabinMesh = cabin;
-
-    // Sliding stainless steel elevator doors on BOTH F1 (y=0) and F2 (y=floor2Height)
-    const doorMat = new THREE.MeshStandardMaterial({
-      color: 0x94a3b8,
-      metalness: 0.65,
-      roughness: 0.25,
+    const ringHeights = [2.4, floor2Height, floor2Height + 2.4, totalShaftH - 0.06];
+    ringHeights.forEach((ry) => {
+      const ringFront = new THREE.Mesh(new THREE.BoxGeometry(2.02, 0.08, 0.08), this.themeMaterials.brushedSteel);
+      ringFront.position.set(0, ry, -0.86);
+      const ringBack = ringFront.clone();
+      ringBack.position.z = 0.86;
+      const ringLeft = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 1.8), this.themeMaterials.brushedSteel);
+      ringLeft.position.set(-0.96, ry, 0);
+      const ringRight = ringLeft.clone();
+      ringRight.position.x = 0.96;
+      elevGroup.add(ringFront, ringBack, ringLeft, ringRight);
     });
+
+    const shaftCap = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 1.9), colMat);
+    shaftCap.position.y = totalShaftH + 0.06;
+    elevGroup.add(shaftCap);
+
+    // Panoramic Glass & Brushed-Steel Elevator Cabin + Warm Glowing Ceiling Light
+    const cabinGroup = new THREE.Group();
+    cabinGroup.position.y = 1.15;
+    const cabinFloor = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.12, 1.38), colMat);
+    cabinFloor.position.y = -1.06;
+    const cabinRoof = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.14, 1.38), colMat);
+    cabinRoof.position.y = 1.06;
+    const cabinCeilingGlow = new THREE.Mesh(
+      new THREE.BoxGeometry(1.24, 0.04, 1.06),
+      this.themeMaterials.ledCove
+    );
+    cabinCeilingGlow.position.y = 0.98;
+    const cabinGlassWalls = new THREE.Mesh(
+      new THREE.BoxGeometry(1.5, 2.02, 1.32),
+      new THREE.MeshStandardMaterial({
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: 0.34,
+        roughness: 0.08,
+        metalness: 0.25,
+      })
+    );
+    const cabinHandrail = new THREE.Mesh(
+      new THREE.BoxGeometry(1.38, 0.05, 0.06),
+      this.themeMaterials.brushedSteel
+    );
+    cabinHandrail.position.set(0, -0.12, 0.61);
+    cabinGroup.add(cabinFloor, cabinRoof, cabinCeilingGlow, cabinGlassWalls, cabinHandrail);
+    elevGroup.add(cabinGroup);
+    this.elevatorCabinMesh = cabinGroup;
+
+    // Brushed Stainless Portal Architraves & Sliding Doors on BOTH F1 (y=0) and F2 (y=floor2Height)
     [0, floor2Height].forEach((ly) => {
+      const headerArch = new THREE.Mesh(
+        new THREE.BoxGeometry(1.68, 0.16, 0.14),
+        this.themeMaterials.brushedSteel
+      );
+      headerArch.position.set(0, ly + 2.18, -0.87);
+      const indicatorBar = new THREE.Mesh(
+        new THREE.BoxGeometry(0.42, 0.06, 0.16),
+        new THREE.MeshBasicMaterial({ color: 0x10b981 })
+      );
+      indicatorBar.position.set(0, ly + 2.18, -0.88);
+      elevGroup.add(headerArch, indicatorBar);
+
+      [-0.78, 0.78].forEach((jx) => {
+        const jamb = new THREE.Mesh(
+          new THREE.BoxGeometry(0.12, 2.14, 0.14),
+          this.themeMaterials.brushedSteel
+        );
+        jamb.position.set(jx, ly + 1.07, -0.87);
+        elevGroup.add(jamb);
+      });
+
       [-0.36, 0.36].forEach((dx) => {
-        const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.68, 2.1, 0.06), doorMat);
+        const doorLeaf = new THREE.Mesh(
+          new THREE.BoxGeometry(0.68, 2.1, 0.06),
+          this.themeMaterials.brushedSteel
+        );
         doorLeaf.position.set(dx, ly + 1.05, -0.86);
         elevGroup.add(doorLeaf);
       });
@@ -1747,8 +2330,9 @@ export class StoreScene {
     const resolvedAccent = isDark
       ? `#${new THREE.Color(accentColor).lerp(new THREE.Color('#FFFFFF'), 0.34).getHexString()}`
       : accentColor;
-    const inkColor = tintTitle ? resolvedAccent : isDark ? '#F5F7FC' : '#18181B';
-    const haloColor = isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(245, 248, 251, 0.95)';
+    const inkColor = tintTitle ? resolvedAccent : isDark ? '#F8FAFC' : '#0F172A';
+    const haloColor = isDark ? 'rgba(13, 21, 38, 0.98)' : 'rgba(248, 250, 252, 0.98)';
+    const cushionFill = isDark ? 'rgba(13, 21, 38, 0.84)' : 'rgba(248, 250, 252, 0.86)';
 
     const drawCleanFloorText = (text, x, y, fontPx, fill, weight = 800, maxW = 950) => {
       let size = fontPx;
@@ -1757,10 +2341,18 @@ export class StoreScene {
         size -= 3;
         ctx.font = `${weight} ${size}px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
       }
+      // Subtle surface-matched pill cushion tightly hugging the word so glowing route ribbons passing underneath never garble Arabic glyphs
+      const textW = Math.min(maxW + 36, ctx.measureText(text).width + 52);
+      const pillH = Math.round(size * 1.12);
+      ctx.fillStyle = cushionFill;
+      ctx.beginPath();
+      ctx.roundRect(x - textW / 2, y - pillH / 2, textW, pillH, Math.round(pillH * 0.45));
+      ctx.fill();
+
       ctx.lineJoin = 'round';
       ctx.miterLimit = 2;
       ctx.strokeStyle = haloColor;
-      ctx.lineWidth = Math.max(12, Math.round(size * 0.15));
+      ctx.lineWidth = Math.max(15, Math.round(size * 0.2));
       ctx.strokeText(text, x, y);
       ctx.fillStyle = fill;
       ctx.fillText(text, x, y);
@@ -1824,9 +2416,10 @@ export class StoreScene {
         })
       );
       mesh.rotation.x = -Math.PI / 2;
-      // Local Y = 0.036 inside floorGroups[floorId], flush on floor surface
-      mesh.position.set(x, 0.036, z);
-      mesh.renderOrder = 4;
+      // Local Y = 0.056 and renderOrder = 7 cleanly above floor route ribbons (Y = 0.022..0.032, renderOrder = 4..5)
+      // so glowing route lines glide underneath without ever slicing or obscuring aisle typography.
+      mesh.position.set(x, 0.056, z);
+      mesh.renderOrder = 7;
       this.floorDecalGroups[floorId].add(mesh);
       return mesh;
     };
@@ -2239,36 +2832,42 @@ export class StoreScene {
       if (!points || points.length < 2) return null;
       const targetGroup = this.floorRouteGroups[floorId];
       const resolvedHex = segColorHex || '#16A34A';
-      const pts3D = points.map((pt) => new THREE.Vector3(pt.x, 0.052, pt.z));
+      // Route ribbon sits flush on the floor tiles (Y = 0.022..0.032, renderOrder = 4..5) cleanly beneath floor sign decals (Y = 0.056, renderOrder = 7)
+      const pts3D = points.map((pt) => new THREE.Vector3(pt.x, 0.022, pt.z));
       const curve = new THREE.CatmullRomCurve3(pts3D, false, 'catmullrom', 0.12);
       const totalLen = Math.max(0.1, curve.getLength());
       const tubularSegments = Math.max(36, Math.round(totalLen * 7));
 
-      const glowTubeGeo = new THREE.TubeGeometry(curve, tubularSegments, 0.34, radialSegments, false);
-      glowTubeGeo.scale(1, 0.09, 1);
+      const glowTubeGeo = new THREE.TubeGeometry(curve, tubularSegments, 0.29, radialSegments, false);
+      glowTubeGeo.scale(1, 0.07, 1);
       const glowMat = new THREE.MeshBasicMaterial({
         color: new THREE.Color(resolvedHex),
         transparent: true,
-        opacity: isDark ? 0.48 : 0.3,
+        opacity: isDark ? 0.42 : 0.27,
         depthWrite: false,
       });
       const glowMesh = new THREE.Mesh(glowTubeGeo, glowMat);
-      glowMesh.position.y = 0.024;
-      glowMesh.renderOrder = 5;
+      glowMesh.position.y = 0.004;
+      glowMesh.renderOrder = 4;
       targetGroup.add(glowMesh);
 
       const chevronTex = this._createAnimatedChevronTexture(resolvedHex);
-      chevronTex.repeat.set(Math.max(3, totalLen * 0.95), 1);
+      chevronTex.repeat.set(Math.max(3, totalLen * 1.05), 1);
       this.activeRouteTextures.push(chevronTex);
 
-      const coreTubeGeo = new THREE.TubeGeometry(curve, tubularSegments, 0.185, radialSegments, false);
-      coreTubeGeo.scale(1, 0.12, 1);
+      const coreTubeGeo = new THREE.TubeGeometry(curve, tubularSegments, 0.165, radialSegments, false);
+      coreTubeGeo.scale(1, 0.085, 1);
       const coreMesh = new THREE.Mesh(
         coreTubeGeo,
-        new THREE.MeshBasicMaterial({ map: chevronTex, transparent: true })
+        new THREE.MeshBasicMaterial({
+          map: chevronTex,
+          transparent: true,
+          depthWrite: false,
+          toneMapped: false,
+        })
       );
-      coreMesh.position.y = 0.046;
-      coreMesh.renderOrder = 6;
+      coreMesh.position.y = 0.01;
+      coreMesh.renderOrder = 5;
       targetGroup.add(coreMesh);
 
       return {
@@ -2415,8 +3014,8 @@ export class StoreScene {
         new THREE.MeshBasicMaterial({ map: stopDiscTex, transparent: true, toneMapped: false })
       );
       disc.rotation.x = -Math.PI / 2;
-      disc.position.y = 0.072;
-      disc.renderOrder = 8;
+      disc.position.y = 0.076;
+      disc.renderOrder = 9;
       markerGroup.add(disc);
 
       // Sleek subtle floor accent collar (compact radius 0.39..0.46m — calm, non-distracting)
@@ -2431,8 +3030,8 @@ export class StoreScene {
         })
       );
       outerRing.rotation.x = -Math.PI / 2;
-      outerRing.position.y = 0.032;
-      outerRing.renderOrder = 7;
+      outerRing.position.y = 0.062;
+      outerRing.renderOrder = 8;
       markerGroup.add(outerRing);
 
       targetGroup.add(markerGroup);
@@ -2488,8 +3087,8 @@ export class StoreScene {
           new THREE.MeshBasicMaterial({ map: finishTex, transparent: true, toneMapped: false })
         );
         finishDisc.rotation.x = -Math.PI / 2;
-        finishDisc.position.y = 0.078;
-        finishDisc.renderOrder = 8;
+        finishDisc.position.y = 0.082;
+        finishDisc.renderOrder = 9;
         cashierGroup.add(finishDisc);
 
         const cashierRing = new THREE.Mesh(
@@ -2503,8 +3102,8 @@ export class StoreScene {
           })
         );
         cashierRing.rotation.x = -Math.PI / 2;
-        cashierRing.position.y = 0.032;
-        cashierRing.renderOrder = 7;
+        cashierRing.position.y = 0.064;
+        cashierRing.renderOrder = 8;
         cashierGroup.add(cashierRing);
 
         this.floorRouteGroups.F1.add(cashierGroup);
@@ -2548,7 +3147,7 @@ export class StoreScene {
         );
         badge.rotation.x = -Math.PI / 2;
         badge.position.set(point.x, 0.11, point.z);
-        badge.renderOrder = 7;
+        badge.renderOrder = 8;
         this.floorRouteGroups[floor].add(badge);
       });
     });
@@ -2820,25 +3419,38 @@ export class StoreScene {
 
   _createAnimatedChevronTexture(baseColorHex = '#16A34A') {
     const canvas = document.createElement('canvas');
-    canvas.width = 384;
+    canvas.width = 512;
     canvas.height = 128;
     const ctx = canvas.getContext('2d');
 
     const baseCol = new THREE.Color(baseColorHex);
-    const arrowCol = baseCol.clone().lerp(new THREE.Color('#FFFFFF'), 0.72);
+    const darkRailCol = baseCol.clone().lerp(new THREE.Color('#0F172A'), 0.22);
+    const glowCenterCol = baseCol.clone().lerp(new THREE.Color('#FFFFFF'), 0.16);
+    const arrowCol = baseCol.clone().lerp(new THREE.Color('#FFFFFF'), 0.84);
 
-    ctx.fillStyle = `#${baseCol.getHexString()}`;
-    ctx.fillRect(0, 0, 384, 128);
+    const bodyGrad = ctx.createLinearGradient(0, 0, 0, 128);
+    bodyGrad.addColorStop(0.0, `#${darkRailCol.getHexString()}`);
+    bodyGrad.addColorStop(0.5, `#${glowCenterCol.getHexString()}`);
+    bodyGrad.addColorStop(1.0, `#${darkRailCol.getHexString()}`);
+    ctx.fillStyle = bodyGrad;
+    ctx.fillRect(0, 0, 512, 128);
+
+    // Crisp architectural border rails along ribbon edges
+    ctx.fillStyle = `rgba(255, 255, 255, 0.34)`;
+    ctx.fillRect(0, 4, 512, 5);
+    ctx.fillRect(0, 119, 512, 5);
+
+    // Sleek directional flow chevrons (4 seamlessly tiling intervals across 512px)
     ctx.fillStyle = `#${arrowCol.getHexString()}`;
-    [0, 1, 2].forEach((index) => {
-      const x = index * 126;
+    [0, 1, 2, 3].forEach((index) => {
+      const x = index * 128;
       ctx.beginPath();
-      ctx.moveTo(x + 14, 18);
-      ctx.lineTo(x + 72, 18);
-      ctx.lineTo(x + 112, 64);
-      ctx.lineTo(x + 72, 110);
-      ctx.lineTo(x + 14, 110);
-      ctx.lineTo(x + 55, 64);
+      ctx.moveTo(x + 22, 22);
+      ctx.lineTo(x + 58, 22);
+      ctx.lineTo(x + 100, 64);
+      ctx.lineTo(x + 58, 106);
+      ctx.lineTo(x + 22, 106);
+      ctx.lineTo(x + 62, 64);
       ctx.closePath();
       ctx.fill();
     });

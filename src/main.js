@@ -111,7 +111,12 @@ class FathallaKioskApp {
     this.elSearchArea = document.getElementById('searchAreaWrap');
     this.elStandardPanelControls = [...document.querySelectorAll('[data-catalog-chrome]')];
     this.elCategoryChips = document.getElementById('categoryChipsBar');
+    this.elBtnCatScrollRight = document.getElementById('btnCatScrollRight');
+    this.elBtnCatScrollLeft = document.getElementById('btnCatScrollLeft');
     this.elCatalogList = document.getElementById('catalogItemsList');
+    this.elBtnFullscreenToggle = document.getElementById('btnFullscreenToggle');
+    this.elIconFullscreenExpand = document.getElementById('iconFullscreenExpand');
+    this.elIconFullscreenExit = document.getElementById('iconFullscreenExit');
 
     // Slim action bar + on-demand selection drawer
     this.elBtnShowEasyRoute = document.getElementById('btnShowEasyRoute');
@@ -340,6 +345,189 @@ class FathallaKioskApp {
     document.getElementById('btnZoomOut')?.addEventListener('click', () => {
       this.storeScene.zoomStep(-1);
     });
+
+    // 10. Category Horizontal Navigation (RTL scroll arrows + mouse wheel + click-and-drag)
+    this._bindCategoryNavigation();
+
+    // 11. Top HUD Fullscreen Kiosk Mode Toggle ("ملء الشاشة" / "خروج من ملء الشاشة")
+    this._bindFullscreenControls();
+  }
+
+  _bindCategoryNavigation() {
+    const strip = this.elCategoryChips;
+    if (!strip) return;
+
+    this._suppressNextChipClick = false;
+    const getScrollStep = () => Math.max(190, Math.round((strip.clientWidth || 280) * 0.72));
+
+    this.elBtnCatScrollLeft?.addEventListener('click', () => {
+      strip.scrollBy({ left: -getScrollStep(), behavior: 'smooth' });
+    });
+
+    this.elBtnCatScrollRight?.addEventListener('click', () => {
+      strip.scrollBy({ left: getScrollStep(), behavior: 'smooth' });
+    });
+
+    strip.addEventListener(
+      'scroll',
+      () => {
+        this._updateCategoryScrollButtons();
+      },
+      { passive: true }
+    );
+
+    // Mouse-wheel horizontal scrolling across the category strip (smooth & natural in RTL)
+    strip.addEventListener(
+      'wheel',
+      (e) => {
+        if (strip.scrollWidth <= strip.clientWidth + 2) return;
+        const absY = Math.abs(e.deltaY);
+        const absX = Math.abs(e.deltaX);
+        if (absY > 0 && absY >= absX) {
+          e.preventDefault();
+          // Wheel down advances left through remaining RTL categories; wheel up returns right toward "الكل"
+          strip.scrollLeft -= e.deltaY;
+          this._updateCategoryScrollButtons();
+        }
+      },
+      { passive: false }
+    );
+
+    // Desktop mouse click-and-drag scrolling without breaking touch inertia or chip clicks
+    let pointerActive = false;
+    let isDragging = false;
+    let startX = 0;
+    let startScrollLeft = 0;
+
+    strip.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch' || e.button !== 0) return;
+      pointerActive = true;
+      isDragging = false;
+      startX = e.clientX;
+      startScrollLeft = strip.scrollLeft;
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!pointerActive) return;
+      const dx = e.clientX - startX;
+      if (!isDragging && Math.abs(dx) > 5) {
+        isDragging = true;
+        strip.classList.add('is-dragging');
+      }
+      if (isDragging) {
+        strip.scrollLeft = startScrollLeft - dx;
+        this._updateCategoryScrollButtons();
+      }
+    });
+
+    const endDrag = () => {
+      if (!pointerActive) return;
+      pointerActive = false;
+      strip.classList.remove('is-dragging');
+      if (isDragging) {
+        this._suppressNextChipClick = true;
+        setTimeout(() => {
+          this._suppressNextChipClick = false;
+        }, 80);
+      }
+      isDragging = false;
+    };
+
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
+
+    strip.addEventListener(
+      'click',
+      (e) => {
+        if (this._suppressNextChipClick) {
+          e.preventDefault();
+          e.stopPropagation();
+          this._suppressNextChipClick = false;
+        }
+      },
+      true
+    );
+
+    window.addEventListener('resize', () => this._updateCategoryScrollButtons());
+    if (typeof ResizeObserver !== 'undefined') {
+      this._catResizeObserver = new ResizeObserver(() => this._updateCategoryScrollButtons());
+      this._catResizeObserver.observe(strip);
+    }
+  }
+
+  _updateCategoryScrollButtons() {
+    const strip = this.elCategoryChips;
+    if (!strip || !this.elBtnCatScrollLeft || !this.elBtnCatScrollRight) return;
+    const firstChip = strip.firstElementChild;
+    const lastChip = strip.lastElementChild;
+
+    if (!firstChip || !lastChip || strip.clientWidth === 0) {
+      this.elBtnCatScrollRight.disabled = true;
+      this.elBtnCatScrollRight.classList.add('is-disabled');
+      this.elBtnCatScrollLeft.disabled = false;
+      this.elBtnCatScrollLeft.classList.remove('is-disabled');
+      return;
+    }
+
+    // Engine-independent RTL overflow check using actual visual bounding boxes
+    const stripRect = strip.getBoundingClientRect();
+    const firstRect = firstChip.getBoundingClientRect();
+    const lastRect = lastChip.getBoundingClientRect();
+
+    const canScrollRight = firstRect.right > stripRect.right + 3;
+    const canScrollLeft = lastRect.left < stripRect.left - 3;
+
+    this.elBtnCatScrollRight.disabled = !canScrollRight;
+    this.elBtnCatScrollRight.classList.toggle('is-disabled', !canScrollRight);
+
+    this.elBtnCatScrollLeft.disabled = !canScrollLeft;
+    this.elBtnCatScrollLeft.classList.toggle('is-disabled', !canScrollLeft);
+  }
+
+  _bindFullscreenControls() {
+    const btn = this.elBtnFullscreenToggle;
+    if (!btn) return;
+
+    const getFullscreenElement = () =>
+      document.fullscreenElement || document.webkitFullscreenElement || null;
+
+    const syncFullscreenUI = () => {
+      const isFs = Boolean(getFullscreenElement());
+      const label = isFs ? 'خروج من ملء الشاشة' : 'ملء الشاشة';
+      btn.title = label;
+      btn.setAttribute('aria-label', label);
+      btn.setAttribute('aria-pressed', String(isFs));
+      btn.classList.toggle('is-fullscreen-active', isFs);
+      if (this.elIconFullscreenExpand) this.elIconFullscreenExpand.hidden = isFs;
+      if (this.elIconFullscreenExit) this.elIconFullscreenExit.hidden = !isFs;
+    };
+
+    btn.addEventListener('click', () => {
+      const root = document.documentElement;
+      if (!getFullscreenElement()) {
+        const req = root.requestFullscreen
+          ? root.requestFullscreen()
+          : root.webkitRequestFullscreen
+          ? root.webkitRequestFullscreen()
+          : null;
+        if (req && typeof req.catch === 'function') {
+          req.catch(() => {});
+        }
+      } else {
+        const exit = document.exitFullscreen
+          ? document.exitFullscreen()
+          : document.webkitExitFullscreen
+          ? document.webkitExitFullscreen()
+          : null;
+        if (exit && typeof exit.catch === 'function') {
+          exit.catch(() => {});
+        }
+      }
+    });
+
+    document.addEventListener('fullscreenchange', syncFullscreenUI);
+    document.addEventListener('webkitfullscreenchange', syncFullscreenUI);
+    syncFullscreenUI();
   }
 
   /**
@@ -517,6 +705,9 @@ class FathallaKioskApp {
     this.elStandardPanelControls?.forEach((el) => {
       el.hidden = !isCatalogTab;
     });
+    if (isCatalogTab) {
+      requestAnimationFrame(() => this._updateCategoryScrollButtons());
+    }
 
     // Requirement 6: Keep "الكاشير" button ALWAYS visible in the top bar (especially in Route Mode!)
     if (this.elBtnTopCashier) {
@@ -1175,6 +1366,8 @@ class FathallaKioskApp {
   // ==================== RIGHT PANEL DIRECTORY RENDERERS ====================
 
   renderCategories() {
+    const prevScrollLeft = this.elCategoryChips ? this.elCategoryChips.scrollLeft : 0;
+
     this.elCategoryChips.innerHTML = CATEGORIES
       .map((cat) => {
         const isActive = this.activeCategory === cat.id;
@@ -1195,13 +1388,22 @@ class FathallaKioskApp {
       })
       .join('');
 
+    this.elCategoryChips.scrollLeft = prevScrollLeft;
+
     this.elCategoryChips.querySelectorAll('[data-cat-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (this._suppressNextChipClick) return;
         this.activeCategory = btn.getAttribute('data-cat-id');
         this.renderCategories();
         this.renderCatalogList();
+        const nextActiveBtn = this.elCategoryChips.querySelector(
+          `[data-cat-id="${this.activeCategory}"]`
+        );
+        nextActiveBtn?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
       });
     });
+
+    requestAnimationFrame(() => this._updateCategoryScrollButtons());
   }
 
   _getFilteredCatalog() {

@@ -142,25 +142,26 @@ export const STORE_CONFIG = {
   },
 
   // Camera Presets (adapts per active floor View: F1, F2, or BOTH)
-  // Framed so 100% of the store, rear perimeter departments, and flat floor plates sit cleanly below the top HUD bar.
+  // Framed closer so the 3D hypermarket fills ~88-94% of the usable viewport while keeping 100% of the store,
+  // rear perimeter departments, and flat floor plates visible between .map-hud-top and #mapRouteStatusBanner.
   cameraPresets: {
     overview: {
       id: 'overview',
       labelAr: 'نظرة عامة',
-      position: { x: 0.0, y: 44.5, z: 42.0 },
-      target: { x: 0.0, y: 0.5, z: -4.2 },
+      position: { x: 0.0, y: 35.2, z: 31.4 },
+      target: { x: 0.0, y: 0.5, z: -0.5 },
     },
     overviewF2: {
       id: 'overviewF2',
       labelAr: 'نظرة الدور التاني',
-      position: { x: 0.0, y: 49.3, z: 42.0 },
-      target: { x: 0.0, y: 5.3, z: -4.2 },
+      position: { x: 0.0, y: 39.8, z: 30.6 },
+      target: { x: 0.0, y: 5.3, z: -0.5 },
     },
     overviewBoth: {
       id: 'overviewBoth',
       labelAr: 'عرض الدورين',
-      position: { x: 12.5, y: 49.5, z: 51.5 },
-      target: { x: 0.0, y: 6.8, z: -4.0 },
+      position: { x: 6.2, y: 41.2, z: 40.4 },
+      target: { x: -1.3, y: 4.9, z: -1.1 },
     },
     entrance: {
       id: 'entrance',
@@ -183,8 +184,8 @@ export const STORE_CONFIG = {
     reset: {
       id: 'reset',
       labelAr: 'إعادة ضبط',
-      position: { x: 0.0, y: 44.5, z: 42.0 },
-      target: { x: 0.0, y: 0.5, z: -4.2 },
+      position: { x: 0.0, y: 35.2, z: 31.4 },
+      target: { x: 0.0, y: 0.5, z: -0.5 },
     },
   },
 
