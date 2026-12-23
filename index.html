@@ -30,8 +30,101 @@
   </head>
   <body>
     <div class="kiosk-shell">
-      <!-- ==================== RIGHT PANEL (39% Width): DIRECTORY & ROUTE VIEW ==================== -->
-      <aside class="kiosk-side-panel" aria-label="دليل المنتجات وخط السير">
+      <!-- ==================== MOBILE-ONLY COMPACT TOP HEADER (<= 900px ONLY; hidden on desktop) ==================== -->
+      <header id="mobileTopHeader" class="mobile-top-header" aria-label="شريط فتح الله العلوي للهاتف">
+        <div class="mobile-brand-id">
+          <div class="brand-emblem brand-emblem-logo mobile-brand-logo">
+            <img
+              src="./assets/fathalla-logo-mark.png"
+              alt="شعار فتح الله ماركت"
+              class="brand-logo-img"
+            />
+          </div>
+          <span class="mobile-brand-title">فتح الله ماركت</span>
+        </div>
+
+        <div class="mobile-header-actions">
+          <button
+            type="button"
+            id="btnMobileOpenDrawer"
+            class="mobile-cart-pill"
+            aria-label="فتح سلة التسوق"
+            aria-haspopup="dialog"
+            aria-controls="selectionDrawer"
+          >
+            <span id="mobileHeaderListIcon" class="mobile-cart-icon" aria-hidden="true"></span>
+            <span class="mobile-cart-copy">
+              <strong>سلة التسوق</strong>
+              <small id="mobileHeaderListSummary">0 ج.م</small>
+            </span>
+            <span id="mobileHeaderListCount" class="mobile-cart-badge">0</span>
+          </button>
+
+          <button
+            type="button"
+            id="btnMobileToggleTheme"
+            class="mobile-theme-btn"
+            aria-label="تبديل المظهر الفاتح والداكن"
+          >
+            <span id="mobileThemeIcon" class="icon-slot" aria-hidden="true"></span>
+          </button>
+        </div>
+      </header>
+
+      <!-- ==================== RIGHT PANEL (39% Width on Desktop; 3-State Bottom Sheet on <= 900px) ==================== -->
+      <aside id="kioskSidePanel" class="kiosk-side-panel" data-sheet-state="peek" aria-label="دليل المنتجات وخط السير">
+        <!-- Mobile-Only Bottom Sheet Drag Handle & Quick Triggers (hidden on desktop > 900px) -->
+        <div id="mobileSheetGrabber" class="mobile-sheet-grabber">
+          <div class="mobile-sheet-pill-wrap" aria-hidden="true">
+            <span class="mobile-sheet-pill"></span>
+          </div>
+          <div class="mobile-sheet-bar">
+            <button
+              type="button"
+              id="btnMobilePeekSearch"
+              class="mobile-peek-search-btn"
+              aria-label="ابحث أو تصفح المنتجات"
+            >
+              <svg class="ui-svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <span>ابحث أو تصفح المنتجات...</span>
+            </button>
+
+            <span id="mobileSheetTitle" class="mobile-sheet-title" hidden>تصفح المنتجات والأقسام</span>
+
+            <div class="mobile-sheet-btn-group">
+              <button
+                type="button"
+                id="btnMobileExpandSheet"
+                class="mobile-sheet-toggle-btn is-expand"
+                aria-label="تصفح المنتجات"
+              >
+                <span>تصفح المنتجات</span>
+                <span aria-hidden="true">▲</span>
+              </button>
+              <button
+                type="button"
+                id="btnMobileExpandFull"
+                class="mobile-sheet-toggle-btn is-half-expand"
+                aria-label="توسيع القائمة بالكامل"
+                hidden
+              >
+                <span>كامل</span>
+                <span aria-hidden="true">▲</span>
+              </button>
+              <button
+                type="button"
+                id="btnMobileCollapseSheet"
+                class="mobile-sheet-toggle-btn is-collapse"
+                aria-label="عرض الخريطة"
+                hidden
+              >
+                <span>عرض الخريطة</span>
+                <span aria-hidden="true">▼</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
         <!-- Quiet Architectural Header + Theme Switch -->
         <header class="panel-header">
           <div class="brand-identity">
@@ -250,38 +343,42 @@
             <!-- Strict Floor Isolation Controls (Min 48px) -->
             <div class="floor-view-bar" role="toolbar" aria-label="اختيار الدور على الخريطة">
               <button type="button" class="btn-floor-view is-active" data-floor-view="F1">
-                الدور الأرضي <bdi>F1</bdi>
+                <span class="desk-floor-prefix">الدور الأرضي </span><bdi>F1</bdi>
               </button>
               <button type="button" class="btn-floor-view" data-floor-view="F2">
-                الدور التاني <bdi>F2</bdi>
+                <span class="desk-floor-prefix">الدور التاني </span><bdi>F2</bdi>
               </button>
               <button type="button" class="btn-floor-view" data-floor-view="BOTH">
-                عرض الدورين
+                <span class="desk-floor-prefix">عرض </span><span>الدورين</span>
               </button>
             </div>
 
             <!-- Camera & Destination Toolbar (Includes Cashier Button in Route Mode) -->
             <div class="camera-presets-bar" role="toolbar" aria-label="زوايا الخريطة والكاشير">
-              <button type="button" class="btn-cam-preset" data-cam-preset="overview">
-                نظرة عامة
+              <button type="button" class="btn-cam-preset" data-cam-preset="overview" title="نظرة عامة">
+                <svg class="mob-hud-icon ui-svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>
+                <span class="cam-preset-lbl">نظرة عامة</span>
               </button>
-              <button type="button" class="btn-cam-preset" data-cam-preset="entrance">
-                المدخل
+              <button type="button" class="btn-cam-preset" data-cam-preset="entrance" title="المدخل">
+                <svg class="mob-hud-icon ui-svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 4h3a2 2 0 0 1 2 2v14"/><path d="M2 20h3"/><path d="M13 20h9"/><path d="M10 12v.01"/><path d="M13 4.562v16.157a1 1 0 0 1-1.242.97L5 20V5.562a2 2 0 0 1 1.515-1.94l4-1A2 2 0 0 1 13 4.561Z"/></svg>
+                <span class="cam-preset-lbl">المدخل</span>
               </button>
-              <button type="button" class="btn-cam-preset" data-cam-preset="escalator">
-                السلم الكهربائي
+              <button type="button" class="btn-cam-preset btn-cam-escalator" data-cam-preset="escalator" title="السلم الكهربائي">
+                <span class="cam-preset-lbl">السلم الكهربائي</span>
               </button>
               <button
                 type="button"
                 class="btn-cam-preset btn-cashier-top"
                 id="btnTopCashier"
                 data-cam-preset="checkout"
+                title="الكاشير"
               >
                 <i class="cashier-swatch-dot" aria-hidden="true"></i>
-                <span>الكاشير</span>
+                <span class="cam-preset-lbl">الكاشير</span>
               </button>
-              <button type="button" class="btn-cam-preset is-active" data-cam-preset="reset">
-                ضبط
+              <button type="button" class="btn-cam-preset is-active" data-cam-preset="reset" title="إعادة ضبط الزاوية">
+                <svg class="mob-hud-icon ui-svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+                <span class="cam-preset-lbl">ضبط</span>
               </button>
               <button
                 type="button"

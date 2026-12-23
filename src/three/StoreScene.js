@@ -170,13 +170,65 @@ export class StoreScene {
     return 0;
   }
 
+  _isMobileViewport() {
+    return typeof window !== 'undefined' && window.innerWidth <= 900;
+  }
+
+  _getTargetPixelRatio() {
+    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    return Math.min(dpr, this._isMobileViewport() ? 1.5 : 2);
+  }
+
   _computeResponsiveFov(aspect) {
+    if (this._isMobileViewport()) {
+      return aspect < 1 ? 56 : 44;
+    }
     const baseFov = 42;
     const minAspect = 1.24;
     const minHorizTan = Math.tan(THREE.MathUtils.degToRad(baseFov / 2)) * minAspect;
     if (aspect >= minAspect) return baseFov;
     const adapted = THREE.MathUtils.radToDeg(2 * Math.atan(minHorizTan / Math.max(0.48, aspect)));
     return Math.min(66, adapted);
+  }
+
+  /**
+   * Resolves overview camera position & target:
+   *   - Desktop (> 900px): returns exact preset coordinates 100% untouched.
+   *   - Mobile (<= 900px): adapts camera distance & forward Z target offset for portrait/landscape phones
+   *     so 100% of the 3D store fits cleanly inside the upper 75-80% of the screen above the peek bottom sheet.
+   */
+  _resolveCameraPose(presetId, preset) {
+    const basePos = new THREE.Vector3(preset.position.x, preset.position.y, preset.position.z);
+    const baseTgt = new THREE.Vector3(preset.target.x, preset.target.y, preset.target.z);
+
+    const isOverviewPose =
+      presetId === 'overview' ||
+      presetId === 'reset' ||
+      presetId === 'overviewF2' ||
+      presetId === 'overviewBoth';
+
+    if (!this._isMobileViewport() || !isOverviewPose) {
+      return { position: basePos, target: baseTgt };
+    }
+
+    const w = this.container?.clientWidth || window.innerWidth || 390;
+    const h = this.container?.clientHeight || window.innerHeight || 844;
+    const aspect = w / Math.max(1, h);
+    const isPortrait = aspect < 1;
+
+    const fov = this._computeResponsiveFov(aspect);
+    const tanY = Math.tan(THREE.MathUtils.degToRad(fov / 2));
+    const tanX = tanY * Math.max(0.36, aspect);
+    const refTanX = Math.tan(THREE.MathUtils.degToRad(21)) * 1.24;
+
+    const distScale = isPortrait ? Math.max(1.0, (refTanX / tanX) * 0.87) : 1.18;
+    const shiftZ = isPortrait ? 6.2 : 1.2;
+
+    const target = new THREE.Vector3(baseTgt.x, baseTgt.y, baseTgt.z + shiftZ);
+    const offset = basePos.clone().sub(baseTgt).multiplyScalar(distScale);
+    const position = target.clone().add(offset);
+
+    return { position, target };
   }
 
   _createAtmosphericBackgroundTexture(isDark = false) {
@@ -252,33 +304,37 @@ export class StoreScene {
     this.bgTexLight = this._createAtmosphericBackgroundTexture(false);
     this.bgTexDark = this._createAtmosphericBackgroundTexture(true);
     this.scene.background = this.bgTexLight;
-    this.scene.fog = new THREE.Fog(0xeef3f8, 115, 195);
+    this.scene.fog = new THREE.Fog(0xeef3f8, 145, 230);
 
-    this.camera = new THREE.PerspectiveCamera(this._computeResponsiveFov(aspect), aspect, 0.25, 240);
+    this.camera = new THREE.PerspectiveCamera(this._computeResponsiveFov(aspect), aspect, 0.25, 280);
     const initPreset = STORE_CONFIG.cameraPresets.overview;
-    this.camera.position.set(initPreset.position.x, initPreset.position.y, initPreset.position.z);
+    const initPose = this._resolveCameraPose('overview', initPreset);
+    this.camera.position.copy(initPose.position);
+    this._lastIsMobile = this._isMobileViewport();
+    this._lastIsPortrait = aspect < 1;
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
+    this.renderer.setPixelRatio(this._getTargetPixelRatio());
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
+    this.renderer.domElement.style.touchAction = 'none';
     this.container.appendChild(this.renderer.domElement);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.target.set(initPreset.target.x, initPreset.target.y, initPreset.target.z);
+    this.controls.target.copy(initPose.target);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.07;
     this.controls.maxPolarAngle = Math.PI * 0.47;
     this.controls.minPolarAngle = 0.14;
     this.controls.minDistance = 4.8;
-    this.controls.maxDistance = 105;
+    this.controls.maxDistance = 135;
     this.controls.panSpeed = 0.9;
     this.controls.rotateSpeed = 0.75;
     this.controls.zoomSpeed = 0.95;
@@ -3577,9 +3633,18 @@ export class StoreScene {
       camOffsetZ = 5.4;
     }
 
+    if (this._isMobileViewport()) {
+      const w = this.container?.clientWidth || window.innerWidth || 390;
+      const h = this.container?.clientHeight || window.innerHeight || 844;
+      if (w < h) {
+        camOffsetX *= 1.24;
+        camOffsetZ *= 1.28;
+      }
+    }
+
     this._tweenCamera(
       new THREE.Vector3(worldX + camOffsetX, worldY + 3.1, worldZ + camOffsetZ),
-      new THREE.Vector3(worldX, worldY + 0.1, worldZ),
+      new THREE.Vector3(worldX, worldY + (this._isMobileViewport() ? -0.15 : 0.1), worldZ),
       850
     );
   }
@@ -3603,11 +3668,8 @@ export class StoreScene {
       this.updateSelectedItems(Array.from(this.selectedCartMap.values()));
     }
 
-    this._tweenCamera(
-      new THREE.Vector3(preset.position.x, preset.position.y, preset.position.z),
-      new THREE.Vector3(preset.target.x, preset.target.y, preset.target.z),
-      800
-    );
+    const pose = this._resolveCameraPose(resolvedId, preset);
+    this._tweenCamera(pose.position, pose.target, 800);
   }
 
   zoomStep(direction = 1) {
@@ -3661,11 +3723,33 @@ export class StoreScene {
       const w = this.container.clientWidth || 800;
       const h = this.container.clientHeight || 600;
       const aspect = w / h;
+      const isMobile = this._isMobileViewport();
+      const isPortrait = aspect < 1;
+
       this.camera.aspect = aspect;
       this.camera.fov = this._computeResponsiveFov(aspect);
       this.camera.updateProjectionMatrix();
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
+      this.renderer.setPixelRatio(this._getTargetPixelRatio());
       this.renderer.setSize(w, h);
+
+      if ((this._lastIsMobile !== isMobile || this._lastIsPortrait !== isPortrait) && !this.focusedProduct) {
+        this._lastIsMobile = isMobile;
+        this._lastIsPortrait = isPortrait;
+        const presetKey =
+          this.floorView === 'F2'
+            ? 'overviewF2'
+            : this.floorView === 'BOTH'
+            ? 'overviewBoth'
+            : 'overview';
+        const pose = this._resolveCameraPose(presetKey, STORE_CONFIG.cameraPresets[presetKey]);
+        this.cameraTween = null;
+        this.camera.position.copy(pose.position);
+        this.controls.target.copy(pose.target);
+        this.controls.update();
+      } else {
+        this._lastIsMobile = isMobile;
+        this._lastIsPortrait = isPortrait;
+      }
     };
     window.addEventListener('resize', this._onResize);
 

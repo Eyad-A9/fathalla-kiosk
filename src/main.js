@@ -58,18 +58,21 @@ class FathallaKioskApp {
     this.activeStepId = null;
     this.selectedBayCode = null;
     this.selectedBayHitLevel = null;
+    this.mobileSheetState = 'peek'; // 'peek' | 'half' | 'full' (active only on <= 900px)
 
     this._cacheDOM();
     this._applyDocumentTheme(this.theme);
     this._init3DScene();
     this._initReceiptModal();
     this._bindUIEvents();
+    this._initMobileExperience();
 
     this._syncModeUI();
     this._syncFloorViewButtons('F1');
     this.renderCategories();
     this.renderCatalogList();
     this.syncSelectionAnd3D();
+    this._syncMobileSheetHeight();
   }
 
   _loadStoredPref(key, fallback, allowed) {
@@ -91,6 +94,24 @@ class FathallaKioskApp {
   }
 
   _cacheDOM() {
+    this.elKioskShell = document.querySelector('.kiosk-shell');
+    this.elSidePanel = document.getElementById('kioskSidePanel') || document.querySelector('.kiosk-side-panel');
+    this.elCatalogScrollArea = document.querySelector('.catalog-scroll-area');
+
+    // Mobile-only top header & bottom sheet controls (<= 900px)
+    this.elBtnMobileToggleTheme = document.getElementById('btnMobileToggleTheme');
+    this.elMobileThemeIcon = document.getElementById('mobileThemeIcon');
+    this.elBtnMobileOpenDrawer = document.getElementById('btnMobileOpenDrawer');
+    this.elMobileHeaderListIcon = document.getElementById('mobileHeaderListIcon');
+    this.elMobileHeaderListSummary = document.getElementById('mobileHeaderListSummary');
+    this.elMobileHeaderListCount = document.getElementById('mobileHeaderListCount');
+    this.elMobileSheetGrabber = document.getElementById('mobileSheetGrabber');
+    this.elBtnMobilePeekSearch = document.getElementById('btnMobilePeekSearch');
+    this.elMobileSheetTitle = document.getElementById('mobileSheetTitle');
+    this.elBtnMobileExpandSheet = document.getElementById('btnMobileExpandSheet');
+    this.elBtnMobileExpandFull = document.getElementById('btnMobileExpandFull');
+    this.elBtnMobileCollapseSheet = document.getElementById('btnMobileCollapseSheet');
+
     this.elBtnToggleTheme = document.getElementById('btnToggleTheme');
     this.elThemeIcon = document.getElementById('themeToggleIcon');
     this.elThemeLabel = document.getElementById('themeToggleLabel');
@@ -351,6 +372,311 @@ class FathallaKioskApp {
 
     // 11. Top HUD Fullscreen Kiosk Mode Toggle ("ملء الشاشة" / "خروج من ملء الشاشة")
     this._bindFullscreenControls();
+  }
+
+  isMobileViewport() {
+    return typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches;
+  }
+
+  _getMobileDetentHeight(state = this.mobileSheetState) {
+    const vh = (typeof window !== 'undefined' && (window.visualViewport?.height || window.innerHeight)) || 844;
+    const hasSelection = this.selectedItems.size > 0;
+    if (state === 'full') {
+      return Math.max(320, Math.round(Math.min(vh * 0.9, vh - 60)));
+    }
+    if (state === 'half') {
+      return Math.max(240, Math.round(vh * 0.52));
+    }
+    // 'peek' (~18-20% height when items are selected; compact ~84px when empty)
+    const targetPeek = hasSelection ? Math.round(Math.max(146, Math.min(176, vh * 0.195))) : 86;
+    return Math.min(targetPeek, Math.round(vh * 0.34));
+  }
+
+  _syncMobileSheetHeight() {
+    if (!this.elSidePanel) return;
+    if (!this.isMobileViewport()) {
+      this.elSidePanel.removeAttribute('data-sheet-dragging');
+      document.documentElement.style.removeProperty('--mobile-sheet-h');
+      document.body.removeAttribute('data-mobile-sheet');
+      return;
+    }
+    const state = this.mobileSheetState || 'peek';
+    const h = this._getMobileDetentHeight(state);
+    this.elSidePanel.setAttribute('data-sheet-state', state);
+    document.body.setAttribute('data-mobile-sheet', state);
+    document.documentElement.style.setProperty('--mobile-sheet-h', `${h}px`);
+
+    const isPeek = state === 'peek';
+    const isHalf = state === 'half';
+    if (this.elBtnMobilePeekSearch) this.elBtnMobilePeekSearch.hidden = !isPeek;
+    if (this.elMobileSheetTitle) {
+      this.elMobileSheetTitle.hidden = isPeek;
+      this.elMobileSheetTitle.textContent =
+        this.viewMode === 'route' ? 'خط سير التسوق حسب الأقسام' : 'تصفح المنتجات والأقسام';
+    }
+    if (this.elBtnMobileExpandSheet) this.elBtnMobileExpandSheet.hidden = !isPeek;
+    if (this.elBtnMobileExpandFull) this.elBtnMobileExpandFull.hidden = !isHalf;
+    if (this.elBtnMobileCollapseSheet) this.elBtnMobileCollapseSheet.hidden = isPeek;
+  }
+
+  setMobileSheetState(nextState, { focusSearch = false } = {}) {
+    const valid = ['peek', 'half', 'full'].includes(nextState) ? nextState : 'peek';
+    this.mobileSheetState = valid;
+    if (!this.isMobileViewport()) return;
+
+    if (valid !== 'peek') {
+      this.hideBayInspector();
+    }
+    this._syncMobileSheetHeight();
+
+    if (valid !== 'peek') {
+      requestAnimationFrame(() => this._updateCategoryScrollButtons());
+    }
+    if (focusSearch && this.elSearchInput) {
+      if (this.viewMode !== 'select') this.switchViewMode('select');
+      if (this.activeTab !== 'products' && this.activeTab !== 'route') {
+        this.setActiveTab('products');
+      }
+      window.setTimeout(() => {
+        this.elSearchInput?.focus({ preventScroll: true });
+      }, 140);
+    }
+  }
+
+  _syncDrawerMountForViewport() {
+    if (!this.elDrawerLayer || !this.elKioskShell || !this.elSidePanel) return;
+    if (this.isMobileViewport()) {
+      // Mount directly under .kiosk-shell on mobile so full-screen fixed drawer is never clipped by sheet box
+      if (this.elDrawerLayer.parentElement !== this.elKioskShell) {
+        this.elKioskShell.appendChild(this.elDrawerLayer);
+      }
+    } else if (this.elDrawerLayer.parentElement !== this.elSidePanel) {
+      // Restore exact original desktop DOM slot inside .kiosk-side-panel
+      this.elSidePanel.insertBefore(this.elDrawerLayer, this.elRouteStepsView || null);
+    }
+  }
+
+  _initMobileExperience() {
+    this._syncDrawerMountForViewport();
+    this._syncMobileSheetHeight();
+
+    // Mobile Top Header actions (Cart Drawer & Theme Toggle)
+    this.elBtnMobileToggleTheme?.addEventListener('click', () => {
+      this.setTheme(this.theme === 'dark' ? 'light' : 'dark');
+    });
+    this.elBtnMobileOpenDrawer?.addEventListener('click', () => {
+      this.openSelectionDrawer();
+    });
+
+    // Mobile Sheet Quick Tap Triggers (for users & seniors preferring one-tap over dragging)
+    this.elBtnMobilePeekSearch?.addEventListener('click', () => {
+      this.setMobileSheetState('full', { focusSearch: true });
+    });
+    this.elBtnMobileExpandSheet?.addEventListener('click', () => {
+      this.setMobileSheetState('full');
+    });
+    this.elBtnMobileExpandFull?.addEventListener('click', () => {
+      this.setMobileSheetState('full');
+    });
+    this.elBtnMobileCollapseSheet?.addEventListener('click', () => {
+      this.elSearchInput?.blur();
+      this.setMobileSheetState('peek');
+    });
+
+    // Focusing search input in peek/half automatically expands sheet to full smoothly
+    this.elSearchInput?.addEventListener('focus', () => {
+      if (this.isMobileViewport() && this.mobileSheetState === 'peek') {
+        this.setMobileSheetState('full');
+      }
+    });
+
+    // Smooth 60fps Drag Physics on Sheet Handle / Header
+    const grabber = this.elMobileSheetGrabber;
+    if (grabber && this.elSidePanel) {
+      let pointerId = null;
+      let startY = 0;
+      let startH = 0;
+      let dragging = false;
+      let lastY = 0;
+      let lastTime = 0;
+      let velocityY = 0; // px/ms (negative = upward swipe, positive = downward swipe)
+
+      const finishDrag = () => {
+        if (pointerId === null) return;
+        pointerId = null;
+        if (!dragging) return;
+        dragging = false;
+        this._suppressNextGrabberClick = true;
+        window.setTimeout(() => {
+          this._suppressNextGrabberClick = false;
+        }, 90);
+        this.elSidePanel.removeAttribute('data-sheet-dragging');
+
+        const currentH =
+          parseFloat(document.documentElement.style.getPropertyValue('--mobile-sheet-h')) || startH;
+        const peekH = this._getMobileDetentHeight('peek');
+        const halfH = this._getMobileDetentHeight('half');
+        const fullH = this._getMobileDetentHeight('full');
+
+        let nextState = this.mobileSheetState;
+        if (velocityY < -0.55) {
+          // Upward flick
+          nextState = velocityY < -1.25 || this.mobileSheetState === 'half' ? 'full' : 'half';
+          if (currentH > (halfH + fullH) / 2) nextState = 'full';
+        } else if (velocityY > 0.55) {
+          // Downward flick
+          nextState = velocityY > 1.25 || this.mobileSheetState === 'half' ? 'peek' : 'half';
+          if (currentH < (peekH + halfH) / 2) nextState = 'peek';
+        } else {
+          // Snap to nearest detent by distance
+          const candidates = [
+            { id: 'peek', diff: Math.abs(currentH - peekH) },
+            { id: 'half', diff: Math.abs(currentH - halfH) },
+            { id: 'full', diff: Math.abs(currentH - fullH) },
+          ];
+          candidates.sort((a, b) => a.diff - b.diff);
+          nextState = candidates[0].id;
+        }
+
+        if (nextState === 'peek') this.elSearchInput?.blur();
+        this.setMobileSheetState(nextState);
+      };
+
+      grabber.addEventListener('pointerdown', (e) => {
+        if (!this.isMobileViewport()) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        pointerId = e.pointerId;
+        startY = e.clientY;
+        lastY = e.clientY;
+        lastTime = performance.now();
+        velocityY = 0;
+        dragging = false;
+        startH = this._getMobileDetentHeight(this.mobileSheetState);
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        if (pointerId === null || e.pointerId !== pointerId || !this.isMobileViewport()) return;
+        const dy = e.clientY - startY;
+        if (!dragging) {
+          if (Math.abs(dy) < 7) return;
+          dragging = true;
+          this.elSidePanel.setAttribute('data-sheet-dragging', 'true');
+        }
+
+        const now = performance.now();
+        const dt = Math.max(1, now - lastTime);
+        velocityY = (e.clientY - lastY) / dt;
+        lastY = e.clientY;
+        lastTime = now;
+
+        const minH = Math.max(78, this._getMobileDetentHeight('peek') - 16);
+        const maxH = this._getMobileDetentHeight('full') + 12;
+        const liveH = Math.round(Math.min(maxH, Math.max(minH, startH - dy)));
+        document.documentElement.style.setProperty('--mobile-sheet-h', `${liveH}px`);
+      });
+
+      window.addEventListener('pointerup', (e) => {
+        if (e.pointerId === pointerId) finishDrag();
+      });
+      window.addEventListener('pointercancel', (e) => {
+        if (e.pointerId === pointerId) finishDrag();
+      });
+      grabber.addEventListener(
+        'click',
+        (e) => {
+          if (this._suppressNextGrabberClick) {
+            e.preventDefault();
+            e.stopPropagation();
+            this._suppressNextGrabberClick = false;
+          }
+        },
+        true
+      );
+    }
+
+    // Pull-down-to-collapse when internal scroll container is already at scrollTop === 0
+    [this.elCatalogScrollArea, this.elOrderedTimeline].forEach((scrollEl) => {
+      if (!scrollEl) return;
+      let touchStartY = 0;
+      let touchStartX = 0;
+      let startH = 0;
+      let canPullCollapse = false;
+      let pullingSheet = false;
+
+      scrollEl.addEventListener(
+        'touchstart',
+        (e) => {
+          if (!this.isMobileViewport() || this.mobileSheetState === 'peek' || e.touches.length !== 1) {
+            canPullCollapse = false;
+            pullingSheet = false;
+            return;
+          }
+          canPullCollapse = scrollEl.scrollTop <= 1;
+          pullingSheet = false;
+          touchStartY = e.touches[0].clientY;
+          touchStartX = e.touches[0].clientX;
+          startH = this._getMobileDetentHeight(this.mobileSheetState);
+        },
+        { passive: true }
+      );
+
+      scrollEl.addEventListener(
+        'touchmove',
+        (e) => {
+          if (!canPullCollapse || e.touches.length !== 1 || !this.isMobileViewport()) return;
+          const dy = e.touches[0].clientY - touchStartY;
+          const dx = e.touches[0].clientX - touchStartX;
+
+          if (!pullingSheet) {
+            if (scrollEl.scrollTop > 1 || dy < 10 || Math.abs(dx) > Math.abs(dy)) {
+              if (dy < -6) canPullCollapse = false;
+              return;
+            }
+            pullingSheet = true;
+            this.elSidePanel?.setAttribute('data-sheet-dragging', 'true');
+          }
+
+          if (pullingSheet) {
+            e.preventDefault();
+            const minH = this._getMobileDetentHeight('peek');
+            const maxH = this._getMobileDetentHeight('full');
+            const liveH = Math.round(Math.min(maxH, Math.max(minH, startH - dy)));
+            document.documentElement.style.setProperty('--mobile-sheet-h', `${liveH}px`);
+          }
+        },
+        { passive: false }
+      );
+
+      const endPull = () => {
+        if (!pullingSheet) return;
+        pullingSheet = false;
+        canPullCollapse = false;
+        this.elSidePanel?.removeAttribute('data-sheet-dragging');
+        const currentH =
+          parseFloat(document.documentElement.style.getPropertyValue('--mobile-sheet-h')) || startH;
+        const peekH = this._getMobileDetentHeight('peek');
+        const halfH = this._getMobileDetentHeight('half');
+        const fullH = this._getMobileDetentHeight('full');
+        const next =
+          currentH < (peekH + halfH) / 2
+            ? 'peek'
+            : currentH < (halfH + fullH) / 2
+            ? 'half'
+            : 'full';
+        this.setMobileSheetState(next);
+      };
+
+      scrollEl.addEventListener('touchend', endPull, { passive: true });
+      scrollEl.addEventListener('touchcancel', endPull, { passive: true });
+    });
+
+    // Viewport / breakpoint observer so resizing > 900px vs <= 900px stays 100% clean
+    const onViewportChange = () => {
+      this._syncDrawerMountForViewport();
+      this._syncMobileSheetHeight();
+    };
+    window.addEventListener('resize', onViewportChange);
+    window.visualViewport?.addEventListener('resize', onViewportChange);
   }
 
   _bindCategoryNavigation() {
@@ -663,6 +989,9 @@ class FathallaKioskApp {
     if (this.elThemeIcon) {
       this.elThemeIcon.innerHTML = uiIcon(isDark ? 'sun' : 'moon', 16);
     }
+    if (this.elMobileThemeIcon) {
+      this.elMobileThemeIcon.innerHTML = uiIcon(isDark ? 'sun' : 'moon', 18);
+    }
     if (this.elThemeLabel) {
       this.elThemeLabel.textContent = isDark ? 'فاتح' : 'داكن';
     }
@@ -719,6 +1048,7 @@ class FathallaKioskApp {
     this._syncCashierButtonState();
 
     if (this.elHeaderListIcon) this.elHeaderListIcon.innerHTML = uiIcon('cart', 22);
+    if (this.elMobileHeaderListIcon) this.elMobileHeaderListIcon.innerHTML = uiIcon('cart', 18);
     if (this.elHeaderListTitle) this.elHeaderListTitle.textContent = 'سلة التسوق';
     if (this.elHeaderListSummary) this.elHeaderListSummary.hidden = false;
     if (this.elBtnOpenSelectionDrawer) {
@@ -1019,6 +1349,11 @@ class FathallaKioskApp {
 
     if (openSnapshotModal) {
       this.receiptModal.open({ routeData: this.activeRouteData });
+    } else if (this.isMobileViewport() && this.mobileSheetState === 'full') {
+      // In full sheet mode, step down to half so shopper sees both the live 3D route and ordered steps
+      this.setMobileSheetState('half');
+    } else {
+      this._syncMobileSheetHeight();
     }
   }
 
@@ -1031,6 +1366,7 @@ class FathallaKioskApp {
       this.elRouteStepsView.hidden = true;
       this.elSelectionView.hidden = false;
     }
+    this._syncMobileSheetHeight();
   }
 
   _updateMapRouteBanner() {
@@ -1248,6 +1584,10 @@ class FathallaKioskApp {
     if (!product) return;
     this._setActivePresetButton('');
     this.hideBayInspector();
+    if (this.isMobileViewport()) {
+      this.closeSelectionDrawer();
+      this.setMobileSheetState('peek');
+    }
     this.storeScene.flyToProduct(product, this._getSelectedEntries());
   }
 
@@ -1287,6 +1627,9 @@ class FathallaKioskApp {
   handleBayTapFrom3D(bayCode, { skipFly = false, hitShelfLevel = null } = {}) {
     const bay = BAY_REGISTRY[bayCode];
     if (!bay) return;
+    if (!skipFly && this.isMobileViewport() && this.mobileSheetState !== 'peek') {
+      this.setMobileSheetState('peek');
+    }
     this.selectedBayCode = bayCode;
     this.selectedBayHitLevel = hitShelfLevel;
 
@@ -1599,6 +1942,16 @@ class FathallaKioskApp {
     if (this.elHeaderListSummary) {
       this.elHeaderListSummary.textContent = formatNumber(totalEGP) + ' ج.م';
     }
+    if (this.elMobileHeaderListCount) {
+      this.elMobileHeaderListCount.textContent = formatNumber(visibleCount);
+    }
+    if (this.elMobileHeaderListSummary) {
+      this.elMobileHeaderListSummary.textContent = formatNumber(totalEGP) + ' ج.م';
+    }
+    if (this.elSidePanel) {
+      this.elSidePanel.classList.toggle('has-selected-items', visibleCount > 0);
+      if (this.isMobileViewport()) this._syncMobileSheetHeight();
+    }
     if (this.elPrimaryRouteBtnLabel) {
       this.elPrimaryRouteBtnLabel.textContent = visibleCount === 0
         ? 'اختر منتجاً لبدء المسار'
@@ -1644,7 +1997,9 @@ class FathallaKioskApp {
       return '<article class="drawer-item" data-drawer-fly="' + product.id + '">' +
         '<span class="drawer-item-art">' + renderProductVisualSVG(product, 48) + '</span>' +
         '<div class="drawer-item-copy"><strong>' + product.nameAr + '</strong><small><bdi>' + location + '</bdi></small>' +
-        '<span class="drawer-item-price">' + formatNumber(product.priceEGP * entry.quantity) + ' ج.م</span>' +
+        '<div class="drawer-item-meta-row"><span class="drawer-item-price">' + formatNumber(product.priceEGP * entry.quantity) + ' ج.م</span>' +
+        '<button type="button" class="drawer-locate-btn" data-drawer-locate="' + product.id + '" aria-label="اعرض مكان ' + product.nameAr + '">' +
+        uiIcon('mapPin', 13) + '<span>اعرض مكانه</span></button></div>' +
         '</div>' +
         '<div class="qty-stepper drawer-qty-stepper" data-stop-row="true">' +
           '<button type="button" class="btn-qty" data-drawer-dec="' + product.id + '" aria-label="إنقاص الكمية">−</button>' +
@@ -1653,6 +2008,14 @@ class FathallaKioskApp {
         '<button type="button" class="drawer-remove-button" data-drawer-remove="' + product.id +
         '" aria-label="إزالة المنتج">×</button></article>';
     }).join('');
+
+    this.elDrawerItems.querySelectorAll('[data-drawer-locate]').forEach((btn) => {
+      btn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const product = PRODUCT_BY_ID[btn.getAttribute('data-drawer-locate')];
+        if (product) this.focusProductOnMap(product);
+      });
+    });
 
     this.elDrawerItems.querySelectorAll('[data-drawer-fly]').forEach((row) => {
       row.addEventListener('click', (event) => {
